@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { PRESET_FOODS } from '../src/data/presetFoods.ts';
+import { buildConsultContext } from '../src/services/aiConsult.ts';
+import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
+import {
+  calculateDailyTargets,
+  calculateExerciseBurn,
+  convertPerServingToPer100g,
+  createEmptyNutrients,
+  normalizeNutrientsWithAtwater,
+  scaleNutrients,
+  sortFoodsByLastUsed,
+  sumNutrients
+} from '../src/utils/nutrition.ts';
+import {
+  buildDailySeries,
+  buildMonthStats,
+  getMonthlyReminderInfo
+} from '../src/utils/trends.ts';
+
+// 1. 验证无运动与有运动时的每日消耗算法（26岁男性，175cm，70kg，轻度日常活动，减脂）
+const baseProfile = {
+  gender: 'male' as const,
+  age: 26,
+  heightCm: 175,
+  weightKg: 70,
+  activityLevel: 'light' as const,
+  goal: 'cut' as const,
+  nutrientMode: 'simple' as const
+};
+
+const restTargets = calculateDailyTargets(baseProfile, {
+  exercised: false,
+  exerciseType: 'strength',
+  durationMinutes: 60
+});
+assert.equal(restTargets.bmr, 1669);
+assert.equal(restTargets.baseBurn, Math.round(1669 * 1.3));
+assert.equal(restTargets.exerciseBurn, 0);
+assert.equal(restTargets.tdee, restTargets.baseBurn);
+assert.equal(restTargets.nutrients.calories, restTargets.tdee - 400);
+
+const workoutBurn = calculateExerciseBurn(70, {
+  exercised: true,
+  exerciseType: 'jogging', // MET 7.5 => net 6.5
+  durationMinutes: 40
+});
+assert.equal(workoutBurn, Math.round(((6.5 * 3.5 * 70) / 200) * 40));
+
+const workoutTargets = calculateDailyTargets(baseProfile, {
+  exercised: true,
+  exerciseType: 'jogging',
+  durationMinutes: 40
+});
+assert.equal(workoutTargets.exerciseBurn, workoutBurn);
+assert.equal(workoutTargets.tdee, restTargets.baseBurn + workoutBurn);
+assert.equal(workoutTargets.nutrients.calories, workoutTargets.tdee - 400);
+
+// 2. 验证用户微调每日目标后，热量严格按微调结果计算
+const customCalTargets = calculateDailyTargets({
+  ...baseProfile,
+  customCalories: 1950
+});
+assert.equal(customCalTargets.isCustomOverride, true);
+assert.equal(customCalTargets.nutrients.calories, 1950);
+
+// 只微调蛋白/碳水/脂肪时，热量应按 4*P + 4*C + 9*F 重算，不保持原值
+const customMacroTargets = calculateDailyTargets({
+  ...baseProfile,
+  customProtein: 160,
+  customCarbs: 150,
+  customFat: 50
+});
+assert.equal(customMacroTargets.isCustomOverride, true);
+assert.equal(customMacroTargets.nutrients.calories, 160 * 4 + 150 * 4 + 50 * 9);
+
+// 仅单独微调脂肪时，碳水和蛋白质应保持不变，总热量随之变化
+const fatOnlyTargets = calculateDailyTargets({
+  ...baseProfile,
+  customFat: 80
+});
+assert.equal(fatOnlyTargets.nutrients.protein, restTargets.nutrients.protein);
+assert.equal(fatOnlyTargets.nutrients.carbs, restTargets.nutrients.carbs);
+assert.equal(fatOnlyTargets.nutrients.fat, 80);
+assert.notEqual(fatOnlyTargets.nutrients.calories, restTargets.nutrients.calories);
+
+// 3. 验证用户指定内置食物库严格为 13 项，且小份包装（3g 电解质 / 30g 蛋白粉）换算准确
+assert.equal(PRESET_FOODS.length, 13);
+
+const electrolyte = PRESET_FOODS.find((f) => f.id === 'preset-electrolyte-3g')!;
+const oneElectrolyte = scaleNutrients(electrolyte.per100g, 3);
+assert.equal(oneElectrolyte.carbs, 0.6);
+assert.equal(oneElectrolyte.sodium, 14);
+assert.equal(oneElectrolyte.potassium, 300);
+assert.equal(oneElectrolyte.magnesium, 100);
+assert.equal(oneElectrolyte.vitaminC, 50);
+
+const whey = PRESET_FOODS.find((f) => f.id === 'preset-whey-30g')!;
+const oneScoopWhey = scaleNutrients(whey.per100g, 30);
+assert.equal(oneScoopWhey.protein, 21);
+assert.equal(oneScoopWhey.carbs, 5);
+assert.equal(oneScoopWhey.fat, 0.8);
+
+// 4. 验证按上次使用时间排序
+const sorted = sortFoodsByLastUsed(PRESET_FOODS, {
+  'preset-tomato': 2000,
+  'preset-banana': 1000
+});
+assert.equal(sorted[0].id, 'preset-tomato');
+assert.equal(sorted[1].id, 'preset-banana');
+
+// 5. 验证自定义换算、能量守恒与多餐累加
+const per100g = convertPerServingToPer100g(
+  createEmptyNutrients({ calories: 72, protein: 6.3, carbs: 0.55, fat: 4.75 }),
+  50
+);
+const twoServings = scaleNutrients(per100g, 100);
+assert.equal(twoServings.calories, 144);
+assert.equal(twoServings.protein, 12.6);
+
+const corrected = normalizeNutrientsWithAtwater({
+  calories: 900,
+  protein: 20,
+  carbs: 25,
+  fat: 10
+});
+assert.equal(corrected.calories, 270);
+
+const total = sumNutrients([twoServings, corrected]);
+assert.equal(total.calories, 414);
+assert.equal(total.protein, 32.6);
+
+// 6. 验证每月第一天与最后一天提醒逻辑
+const firstDayInfo = getMonthlyReminderInfo('2026-12-01');
+assert.equal(firstDayInfo.shouldRemind, true);
+assert.equal(firstDayInfo.isFirstDay, true);
+assert.equal(firstDayInfo.targetMonth, '2026-11');
+
+const febLeapLastDay = getMonthlyReminderInfo('2024-02-29');
+assert.equal(febLeapLastDay.shouldRemind, true);
+assert.equal(febLeapLastDay.isLastDay, true);
+assert.equal(febLeapLastDay.targetMonth, '2024-02');
+
+const febNormalMid = getMonthlyReminderInfo('2026-02-28');
+assert.equal(febNormalMid.shouldRemind, true);
+assert.equal(febNormalMid.targetMonth, '2026-02');
+
+const midMonth = getMonthlyReminderInfo('2026-12-15');
+assert.equal(midMonth.shouldRemind, false);
+
+// 7. 验证 7 天/30 天曲线数据与月度 Markdown 统计
+const sampleLogs = [
+  {
+    id: 'l1',
+    date: '2026-12-01',
+    mealType: 'lunch' as const,
+    foodName: '鸡胸肉',
+    source: 'preset' as const,
+    inputMode: 'grams' as const,
+    quantity: 150,
+    gramsPerServing: 50,
+    servingLabel: '袋',
+    totalGrams: 150,
+    nutrients: createEmptyNutrients({ calories: 182, protein: 32.1, carbs: 9.2, fat: 1.7 }),
+    createdAt: 1
+  }
+];
+const series7 = buildDailySeries('2026-12-01', 7, sampleLogs, {}, baseProfile);
+assert.equal(series7.length, 7);
+assert.equal(series7[6].calories, 182);
+
+const series30 = buildDailySeries('2026-12-01', 30, sampleLogs, {}, baseProfile);
+assert.equal(series30.length, 30);
+
+const monthStats = buildMonthStats('2026-12', sampleLogs, {}, baseProfile);
+assert.equal(monthStats.loggedDays, 1);
+assert.equal(monthStats.avgCalories, 182);
+const fallbackMd = buildLocalFallbackMarkdown(monthStats, baseProfile);
+assert.ok(fallbackMd.includes('# 2026-12 月度饮食与健身总结'));
+
+// 8. 验证 AI 问诊上下文打包了真实身体目标、今日饮食、7 天趋势与可用食物库
+const consultCtx = buildConsultContext({
+  selectedDate: '2026-12-01',
+  profile: baseProfile,
+  dailyExercises: {},
+  logs: sampleLogs,
+  allFoods: PRESET_FOODS
+});
+assert.equal(consultCtx.todayIntake.entryCount, 1);
+assert.equal(consultCtx.todayIntake.meals[0].foodName, '鸡胸肉');
+assert.equal(consultCtx.last7Days.length, 7);
+assert.equal(consultCtx.availableFoods.length, 13);
+
+console.log('All nutrition algorithm tests passed!');
