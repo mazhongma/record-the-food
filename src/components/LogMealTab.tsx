@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookmarkPlus,
   Camera,
   Check,
+  ChevronRight,
   Coffee,
   ImagePlus,
   Loader2,
   Moon,
+  RefreshCw,
   Scale,
   Search,
   SlidersHorizontal,
@@ -25,7 +28,11 @@ import type {
   NutrientMode,
   NutrientValues
 } from '../types/nutrition';
-import { compressImageFile, recognizeFoodFromImage } from '../services/aiVision';
+import {
+  compressImageFile,
+  recognizeFoodFromImage,
+  refineFoodRecognition
+} from '../services/aiVision';
 import {
   MEAL_OPTIONS,
   NUTRIENT_METADATA,
@@ -111,36 +118,33 @@ export function LogMealTab({
   const [previewDataUrl, setPreviewDataUrl] = useState('');
   const [thumbDataUrl, setThumbDataUrl] = useState('');
   const [aiHint, setAiHint] = useState('');
+  const [followUpNote, setFollowUpNote] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiRefining, setAiRefining] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiSummary, setAiSummary] = useState('');
   const [aiItems, setAiItems] = useState<EditableAIItem[]>([]);
   const [alsoSaveToLibrary, setAlsoSaveToLibrary] = useState(false);
   const [savedToast, setSavedToast] = useState('');
 
-  // 食物库选择状态
+  // 食物库选择状态（分两步：先选食物卡片 -> 再进入分量确认页添加到一餐）
   const [searchText, setSearchText] = useState('');
   const [activeCategory, setActiveCategory] = useState<(typeof CATEGORIES)[number]>('全部');
-  const [selectedFoodId, setSelectedFoodId] = useState<string>(allFoods[0]?.id ?? '');
+  const [selectedFoodId, setSelectedFoodId] = useState<string>('');
   const [inputMode, setInputMode] = useState<LogInputMode>('servings');
   const [servingsValue, setServingsValue] = useState<number>(1);
-  const [gramsValue, setGramsValue] = useState<number>(allFoods[0]?.gramsPerServing ?? 100);
+  const [gramsValue, setGramsValue] = useState<number>(100);
   const [editingServingPreset, setEditingServingPreset] = useState(false);
-  const [draftServingGrams, setDraftServingGrams] = useState<number>(
-    allFoods[0]?.gramsPerServing ?? 100
-  );
+  const [draftServingGrams, setDraftServingGrams] = useState<number>(100);
 
   const selectedFood = useMemo(
-    () => allFoods.find((f) => f.id === selectedFoodId) ?? allFoods[0] ?? null,
+    () => (selectedFoodId ? allFoods.find((f) => f.id === selectedFoodId) ?? null : null),
     [allFoods, selectedFoodId]
   );
 
   useEffect(() => {
-    if (selectedFood && selectedFood.id !== selectedFoodId) {
-      setSelectedFoodId(selectedFood.id);
-      setServingsValue(1);
-      setGramsValue(selectedFood.gramsPerServing);
-      setDraftServingGrams(selectedFood.gramsPerServing);
+    if (selectedFoodId && !selectedFood) {
+      setSelectedFoodId('');
       setEditingServingPreset(false);
     }
   }, [selectedFood, selectedFoodId]);
@@ -200,6 +204,7 @@ export function LogMealTab({
     try {
       const res = await recognizeFoodFromImage(previewDataUrl, aiSettings, aiHint);
       setAiSummary(res.summary);
+      setFollowUpNote('');
       setAiItems(
         res.items.map((item, idx) => ({
           localId: `${Date.now()}-${idx}`,
@@ -216,6 +221,55 @@ export function LogMealTab({
       setAiError(err instanceof Error ? err.message : 'AI 识别出错');
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleRefineAI = async () => {
+    if (!previewDataUrl || aiItems.length === 0) return;
+    if (!followUpNote.trim()) {
+      setAiError('请先填写补充说明（如菜品纠错、实际吃了多少、是否少油等）');
+      return;
+    }
+    setAiRefining(true);
+    setAiError('');
+    setSavedToast('');
+    try {
+      const previousItems = aiItems.map((item) => {
+        const scaled = getScaledAINutrients(item);
+        return {
+          name: item.name,
+          grams: item.currentGrams,
+          calories: Math.round(scaled.calories),
+          protein: scaled.protein,
+          carbs: scaled.carbs,
+          fat: scaled.fat
+        };
+      });
+      const res = await refineFoodRecognition({
+        imageDataUrl: previewDataUrl,
+        previousItems,
+        followUpNote,
+        settings: aiSettings
+      });
+      setAiSummary(res.summary);
+      setAiItems(
+        res.items.map((item, idx) => ({
+          localId: `${Date.now()}-r-${idx}`,
+          checked: true,
+          name: item.name,
+          baseGrams: item.estimatedGrams,
+          currentGrams: item.estimatedGrams,
+          baseNutrients: item.nutrients,
+          servingLabel: item.servingLabel,
+          confidenceNote: item.confidenceNote
+        }))
+      );
+      setFollowUpNote('');
+      setSavedToast('已根据你的补充说明重新完成判断');
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI 重新判断出错');
+    } finally {
+      setAiRefining(false);
     }
   };
 
@@ -302,7 +356,12 @@ export function LogMealTab({
       createdAt: Date.now()
     };
     onAddLogs([entry]);
-    setSavedToast(`已记录：${selectedFood.name}（${activeTotalGrams}g）`);
+    const mealName = MEAL_OPTIONS.find((m) => m.value === mealType)?.label ?? '本餐';
+    setSavedToast(`已添加到${mealName}：${selectedFood.name}（${activeTotalGrams}g）`);
+    // 添加完成后回到选食物卡片步骤，方便继续加同一餐的下一道食物
+    setSelectedFoodId('');
+    setEditingServingPreset(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleApplyQuickServingGrams = () => {
@@ -576,6 +635,53 @@ export function LogMealTab({
                 );
               })}
 
+              <div
+                style={{
+                  background: '#f6f7f3',
+                  border: '1px solid var(--line)',
+                  borderRadius: 14,
+                  padding: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}
+              >
+                <div className="field-label">识别不够准？补充说明让 AI 进一步判断</div>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  style={{ background: '#ffffff' }}
+                  placeholder="例如：红烧肉其实是卤豆干、米饭只吃了一半、青菜过水去油了、汤没喝"
+                  value={followUpNote}
+                  onChange={(e) => setFollowUpNote(e.target.value)}
+                />
+                <div className="chip-scroll">
+                  {['只吃了一半', '过水去油', '没喝汤', '鸡肉已去皮', '碗比较浅，份量偏小'].map(
+                    (phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        className="chip"
+                        onClick={() =>
+                          setFollowUpNote((prev) => (prev ? `${prev}，${phrase}` : phrase))
+                        }
+                      >
+                        + {phrase}
+                      </button>
+                    )
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm btn-block"
+                  disabled={aiRefining || !followUpNote.trim()}
+                  onClick={handleRefineAI}
+                >
+                  {aiRefining ? <Loader2 size={15} /> : <RefreshCw size={15} />}
+                  {aiRefining ? 'AI 正在结合说明重新判断...' : '提交补充说明，重新判断'}
+                </button>
+              </div>
+
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#474d55', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -592,252 +698,267 @@ export function LogMealTab({
             </div>
           )}
         </section>
-      ) : (
-        <>
-          {selectedFood && activeScaledNutrients && (
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="card-header" style={{ marginBottom: 0 }}>
-                <h2 className="card-title">
-                  <Scale size={16} color="var(--accent)" />
-                  {selectedFood.name}
-                </h2>
+      ) : selectedFood && activeScaledNutrients ? (
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="row-between">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSelectedFoodId('');
+                setEditingServingPreset(false);
+              }}
+            >
+              <ArrowLeft size={15} />
+              重选食物
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                setDraftServingGrams(selectedFood.gramsPerServing);
+                setEditingServingPreset((s) => !s);
+              }}
+            >
+              <SlidersHorizontal size={13} />
+              1{selectedFood.servingLabel}={selectedFood.gramsPerServing}g
+            </button>
+          </div>
+
+          <div className="card-header" style={{ marginBottom: 0 }}>
+            <h2 className="card-title">
+              <Scale size={17} color="var(--accent)" />
+              {selectedFood.name}
+            </h2>
+            <span className="tag">{selectedFood.category}</span>
+          </div>
+
+          {editingServingPreset && (
+            <div className="alert alert-info" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                自定义该食物的每份重量（如需改详细营养素，请在底部「食物库」点编辑）
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="muted-text" style={{ flexShrink: 0 }}>
+                  1 {selectedFood.servingLabel} =
+                </span>
+                <NumericInput
+                  min={0.5}
+                  emptyFallback={selectedFood.gramsPerServing}
+                  value={draftServingGrams}
+                  onValueChange={(v) => setDraftServingGrams(v ?? 0)}
+                  style={{ width: 90, textAlign: 'center', fontWeight: 700, padding: '8px' }}
+                />
+                <span className="muted-text">克</span>
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => {
-                    setDraftServingGrams(selectedFood.gramsPerServing);
-                    setEditingServingPreset((s) => !s);
-                  }}
+                  className="btn btn-primary btn-sm"
+                  onClick={handleApplyQuickServingGrams}
                 >
-                  <SlidersHorizontal size={13} />
-                  1{selectedFood.servingLabel}={selectedFood.gramsPerServing}g
+                  保存规格
                 </button>
               </div>
-
-              {editingServingPreset && (
-                <div className="alert alert-info" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ fontWeight: 600, fontSize: 12.5 }}>
-                    自定义该食物的每份重量（如需改详细营养素，请在底部「食物库」点编辑）
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="muted-text" style={{ flexShrink: 0 }}>
-                      1 {selectedFood.servingLabel} =
-                    </span>
-                    <NumericInput
-                      min={0.5}
-                      emptyFallback={selectedFood.gramsPerServing}
-                      value={draftServingGrams}
-                      onValueChange={(v) => setDraftServingGrams(v ?? 0)}
-                      style={{ width: 90, textAlign: 'center', fontWeight: 700, padding: '8px' }}
-                    />
-                    <span className="muted-text">克</span>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={handleApplyQuickServingGrams}
-                    >
-                      保存规格
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="seg-tabs">
-                <button
-                  type="button"
-                  className={`seg-btn ${inputMode === 'servings' ? 'active' : ''}`}
-                  onClick={() => setInputMode('servings')}
-                >
-                  按数量（{selectedFood.servingLabel}）
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${inputMode === 'grams' ? 'active' : ''}`}
-                  onClick={() => setInputMode('grams')}
-                >
-                  按质量（克 g）
-                </button>
-              </div>
-
-              {inputMode === 'servings' ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setServingsValue((v) => Math.max(0.5, Number((v - 0.5).toFixed(2))))}
-                    >
-                      -0.5
-                    </button>
-                    <NumericInput
-                      min={0.1}
-                      emptyFallback={1}
-                      ariaLabel="数量"
-                      style={{ textAlign: 'center', fontWeight: 700 }}
-                      value={servingsValue}
-                      onValueChange={(v) => setServingsValue(Math.max(0, v ?? 0))}
-                    />
-                    <span style={{ fontWeight: 700, minWidth: 24 }}>{selectedFood.servingLabel}</span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setServingsValue((v) => Number((v + 0.5).toFixed(2)))}
-                    >
-                      +0.5
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setServingsValue((v) => Number((v + 1).toFixed(2)))}
-                    >
-                      +1
-                    </button>
-                  </div>
-                  <div className="muted-text">当前折合总重：{activeTotalGrams} 克</div>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <NumericInput
-                      min={1}
-                      emptyFallback={100}
-                      ariaLabel="重量克数"
-                      style={{ fontWeight: 700 }}
-                      value={gramsValue}
-                      onValueChange={(v) => setGramsValue(Math.max(0, v ?? 0))}
-                    />
-                    <span style={{ fontWeight: 700 }}>克 (g)</span>
-                  </div>
-                  <div className="chip-scroll">
-                    {[5, 30, 50, 100, 150, 200, 250].map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        className={`chip ${gramsValue === g ? 'active' : ''}`}
-                        onClick={() => setGramsValue(g)}
-                      >
-                        {g}g
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div
-                style={{
-                  background: '#f6f7f3',
-                  borderRadius: 12,
-                  padding: 10,
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 1fr)',
-                  gap: 6
-                }}
-              >
-                {visibleKeys.map((key) => {
-                  const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
-                  return (
-                    <div key={key} style={{ fontSize: 12 }}>
-                      <span className="muted-text">{meta.label.replace('（建议上限）', '')}：</span>
-                      <strong>
-                        {formatNutrientValue(key, activeScaledNutrients[key])}
-                        {meta.unit}
-                      </strong>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                disabled={activeTotalGrams <= 0}
-                onClick={handleSaveFoodFromLibrary}
-              >
-                <Check size={17} />
-                添加到{MEAL_OPTIONS.find((m) => m.value === mealType)?.label}
-              </button>
-            </section>
+            </div>
           )}
 
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="field-label">食物卡片（自定义优先置顶，按上次使用排序）</span>
-            </div>
-            <div style={{ position: 'relative' }}>
-              <Search
-                size={16}
-                color="#a7acb3"
-                style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
-              />
-              <input
-                className="input"
-                style={{ paddingLeft: 36 }}
-                placeholder="搜索食物名称（如 全麦面包、鸡胸肉、电解质）"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-            </div>
+          <div className="seg-tabs">
+            <button
+              type="button"
+              className={`seg-btn ${inputMode === 'servings' ? 'active' : ''}`}
+              onClick={() => setInputMode('servings')}
+            >
+              按数量（{selectedFood.servingLabel}）
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${inputMode === 'grams' ? 'active' : ''}`}
+              onClick={() => setInputMode('grams')}
+            >
+              按质量（克 g）
+            </button>
+          </div>
 
-            <div className="chip-scroll">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`chip ${activeCategory === cat ? 'active' : ''}`}
-                  onClick={() => setActiveCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
+          {inputMode === 'servings' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {filteredFoods.length === 0 ? (
-                <div className="muted-text" style={{ textAlign: 'center', padding: 14 }}>
-                  没有找到匹配的食物，可以在下方“食物库”标签页新建自定义食物。
-                </div>
-              ) : (
-                filteredFoods.map((food) => {
-                  const isSelected = selectedFood?.id === food.id;
-                  const usedTime = formatLastUsed(foodLastUsed[food.id]);
-                  const perServing = scaleNutrients(food.per100g, food.gramsPerServing);
-                  return (
-                    <div
-                      key={food.id}
-                      className={`food-card ${isSelected ? 'selected' : ''}`}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => {
-                        setSelectedFoodId(food.id);
-                        setServingsValue(1);
-                        setGramsValue(food.gramsPerServing);
-                        setDraftServingGrams(food.gramsPerServing);
-                        setEditingServingPreset(false);
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: 14 }}>
-                          {food.name}{' '}
-                          {food.isCustom && <span className="tag tag-custom">自定义</span>}
-                          {usedTime && (
-                            <span className="tag" style={{ marginLeft: 4 }}>
-                              用过 {usedTime}
-                            </span>
-                          )}
-                        </div>
-                        <div className="muted-text">
-                          1{food.servingLabel}({food.gramsPerServing}g)：
-                          {formatNutrientValue('calories', perServing.calories)} kcal · 蛋{' '}
-                          {formatNutrientValue('protein', perServing.protein)}g
-                        </div>
-                      </div>
-                      <span className="tag">{food.category}</span>
-                    </div>
-                  );
-                })
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setServingsValue((v) => Math.max(0.5, Number((v - 0.5).toFixed(2))))}
+                >
+                  -0.5
+                </button>
+                <NumericInput
+                  min={0.1}
+                  emptyFallback={1}
+                  ariaLabel="数量"
+                  style={{ textAlign: 'center', fontWeight: 700 }}
+                  value={servingsValue}
+                  onValueChange={(v) => setServingsValue(Math.max(0, v ?? 0))}
+                />
+                <span style={{ fontWeight: 700, minWidth: 24 }}>{selectedFood.servingLabel}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setServingsValue((v) => Number((v + 0.5).toFixed(2)))}
+                >
+                  +0.5
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setServingsValue((v) => Number((v + 1).toFixed(2)))}
+                >
+                  +1
+                </button>
+              </div>
+              <div className="muted-text">当前折合总重：{activeTotalGrams} 克</div>
             </div>
-          </section>
-        </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <NumericInput
+                  min={1}
+                  emptyFallback={100}
+                  ariaLabel="重量克数"
+                  style={{ fontWeight: 700 }}
+                  value={gramsValue}
+                  onValueChange={(v) => setGramsValue(Math.max(0, v ?? 0))}
+                />
+                <span style={{ fontWeight: 700 }}>克 (g)</span>
+              </div>
+              <div className="chip-scroll">
+                {[5, 30, 50, 100, 150, 200, 250].map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    className={`chip ${gramsValue === g ? 'active' : ''}`}
+                    onClick={() => setGramsValue(g)}
+                  >
+                    {g}g
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div
+            style={{
+              background: '#f6f7f3',
+              borderRadius: 12,
+              padding: 10,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: 6
+            }}
+          >
+            {visibleKeys.map((key) => {
+              const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
+              return (
+                <div key={key} style={{ fontSize: 12 }}>
+                  <span className="muted-text">{meta.label.replace('（建议上限）', '')}：</span>
+                  <strong>
+                    {formatNutrientValue(key, activeScaledNutrients[key])}
+                    {meta.unit}
+                  </strong>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            disabled={activeTotalGrams <= 0}
+            onClick={handleSaveFoodFromLibrary}
+          >
+            <Check size={17} />
+            确认添加到{MEAL_OPTIONS.find((m) => m.value === mealType)?.label}
+          </button>
+        </section>
+      ) : (
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="field-label">第一步：点选食物卡片（自定义优先置顶）</span>
+          </div>
+          <div style={{ position: 'relative' }}>
+            <Search
+              size={16}
+              color="#a7acb3"
+              style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
+            />
+            <input
+              className="input"
+              style={{ paddingLeft: 36 }}
+              placeholder="搜索食物名称（如 全麦面包、鸡胸肉、电解质）"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+            />
+          </div>
+
+          <div className="chip-scroll">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`chip ${activeCategory === cat ? 'active' : ''}`}
+                onClick={() => setActiveCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {filteredFoods.length === 0 ? (
+              <div className="muted-text" style={{ textAlign: 'center', padding: 14 }}>
+                没有找到匹配的食物，可以在下方“食物库”标签页新建自定义食物。
+              </div>
+            ) : (
+              filteredFoods.map((food) => {
+                const usedTime = formatLastUsed(foodLastUsed[food.id]);
+                const perServing = scaleNutrients(food.per100g, food.gramsPerServing);
+                return (
+                  <div
+                    key={food.id}
+                    className="food-card"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setSelectedFoodId(food.id);
+                      setServingsValue(1);
+                      setGramsValue(food.gramsPerServing);
+                      setDraftServingGrams(food.gramsPerServing);
+                      setEditingServingPreset(false);
+                      setSavedToast('');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>
+                        {food.name}{' '}
+                        {food.isCustom && <span className="tag tag-custom">自定义</span>}
+                        {usedTime && (
+                          <span className="tag" style={{ marginLeft: 4 }}>
+                            用过 {usedTime}
+                          </span>
+                        )}
+                      </div>
+                      <div className="muted-text">
+                        1{food.servingLabel}({food.gramsPerServing}g)：
+                        {formatNutrientValue('calories', perServing.calories)} kcal · 蛋{' '}
+                        {formatNutrientValue('protein', perServing.protein)}g
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <span className="tag">{food.category}</span>
+                      <ChevronRight size={16} color="#a7acb3" />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       )}
     </>
   );

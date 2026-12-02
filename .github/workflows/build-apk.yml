@@ -39,15 +39,39 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK (when keystore secret is configured)
+        id: build_apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUN_NUM: ${{ github.run_number }}
         run: |
           chmod +x android/gradlew
-          cd android
-          ./gradlew assembleDebug
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="1.1.${RUN_NUM}"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Using fixed release signing keystore (supports direct overwrite updates)"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/android/app/release.keystore"
+            export ANDROID_KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/release.keystore"
+            export ANDROID_VERSION_CODE="$VERSION_CODE"
+            export ANDROID_VERSION_NAME="$VERSION_NAME"
+            cd android
+            ./gradlew assembleRelease
+            echo "apk_path=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not configured; falling back to debug APK"
+            export ANDROID_VERSION_CODE="$VERSION_CODE"
+            export ANDROID_VERSION_NAME="$VERSION_NAME"
+            cd android
+            ./gradlew assembleDebug
+            echo "apk_path=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: fitbite-diet-tracker-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.build_apk.outputs.apk_path }}
           if-no-files-found: error

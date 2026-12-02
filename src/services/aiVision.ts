@@ -54,6 +54,43 @@ export const AI_PROVIDER_PRESETS: Record<
   }
 };
 
+const VISION_SYSTEM_PROMPT = `你是一位专业的中国注册营养师与健身饮食分析师。
+请识别图片中的每一种食物/菜品，估算可食部分的重量（克），并给出该份重量的热量与营养成分估算。
+请严格只输出纯 JSON，不要包含额外解释文字，字段格式如下：
+{
+  "summary": "一句话总结整餐情况与估重依据",
+  "items": [
+    {
+      "name": "食物名称（中文）",
+      "estimatedGrams": 150,
+      "servingLabel": "份",
+      "servings": 1,
+      "confidenceNote": "估重依据简述",
+      "nutrients": {
+        "calories": 210,
+        "protein": 22.5,
+        "carbs": 12.0,
+        "fat": 7.5,
+        "fiber": 2.1,
+        "sodium": 420,
+        "calcium": 35,
+        "iron": 1.4,
+        "potassium": 280,
+        "magnesium": 24,
+        "zinc": 1.2,
+        "selenium": 3.0,
+        "vitaminA": 45,
+        "vitaminC": 12,
+        "vitaminD": 0.2,
+        "vitaminB1": 0.09,
+        "vitaminB2": 0.15,
+        "vitaminB6": 0.12
+      }
+    }
+  ]
+}
+注意：nutrients 中所有数值必须对应 estimatedGrams 这整份的实际含量（不是每100克），单位分别为 kcal/g/mg/μg，缺省可填 0。`;
+
 /**
  * 将手机拍摄的大图压缩为合适尺寸，节省流量和本地存储空间
  */
@@ -111,10 +148,10 @@ function extractJsonPayload(rawText: string): unknown {
   }
 }
 
-export async function recognizeFoodFromImage(
+async function callVisionApi(
   imageDataUrl: string,
-  settings: AISettings,
-  userHint = ''
+  userText: string,
+  settings: AISettings
 ): Promise<AIFoodRecognitionResult> {
   if (!settings.apiKey.trim()) {
     throw new Error('尚未填写大模型 API Key，请先到“我的设置”中配置');
@@ -122,47 +159,6 @@ export async function recognizeFoodFromImage(
   if (!settings.baseUrl.trim() || !settings.model.trim()) {
     throw new Error('模型接口地址或模型名称不能为空');
   }
-
-  const systemPrompt = `你是一位专业的中国注册营养师与健身饮食分析师。
-请识别图片中的每一种食物/菜品，估算可食部分的重量（克），并给出该份重量的热量与营养成分估算。
-请严格只输出纯 JSON，不要包含额外解释文字，字段格式如下：
-{
-  "summary": "一句话总结整餐情况与估重依据",
-  "items": [
-    {
-      "name": "食物名称（中文）",
-      "estimatedGrams": 150,
-      "servingLabel": "份",
-      "servings": 1,
-      "confidenceNote": "估重依据简述",
-      "nutrients": {
-        "calories": 210,
-        "protein": 22.5,
-        "carbs": 12.0,
-        "fat": 7.5,
-        "fiber": 2.1,
-        "sodium": 420,
-        "calcium": 35,
-        "iron": 1.4,
-        "potassium": 280,
-        "magnesium": 24,
-        "zinc": 1.2,
-        "selenium": 3.0,
-        "vitaminA": 45,
-        "vitaminC": 12,
-        "vitaminD": 0.2,
-        "vitaminB1": 0.09,
-        "vitaminB2": 0.15,
-        "vitaminB6": 0.12
-      }
-    }
-  ]
-}
-注意：nutrients 中所有数值必须对应 estimatedGrams 这整份的实际含量（不是每100克），单位分别为 kcal/g/mg/μg，缺省可填 0。`;
-
-  const userText = userHint.trim()
-    ? `请分析这张餐食照片。用户补充说明：${userHint.trim()}`
-    : '请分析这张餐食照片中的食物种类、估算重量和营养成分。';
 
   const endpoint = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const response = await fetch(endpoint, {
@@ -175,7 +171,7 @@ export async function recognizeFoodFromImage(
       model: settings.model.trim(),
       temperature: 0.2,
       messages: [
-        { role: 'system', content: systemPrompt },
+        { role: 'system', content: VISION_SYSTEM_PROMPT },
         {
           role: 'user',
           content: [
@@ -230,7 +226,46 @@ export async function recognizeFoodFromImage(
   });
 
   return {
-    summary: String(parsed.summary || '已完成拍照食物估算，可在保存前微调重量。'),
+    summary: String(parsed.summary || '已完成拍照食物估算，可在保存前微调重量或补充说明。'),
     items
   };
+}
+
+export async function recognizeFoodFromImage(
+  imageDataUrl: string,
+  settings: AISettings,
+  userHint = ''
+): Promise<AIFoodRecognitionResult> {
+  const userText = userHint.trim()
+    ? `请分析这张餐食照片。用户补充说明：${userHint.trim()}`
+    : '请分析这张餐食照片中的食物种类、估算重量和营养成分。';
+  return callVisionApi(imageDataUrl, userText, settings);
+}
+
+export async function refineFoodRecognition(params: {
+  imageDataUrl: string;
+  previousItems: {
+    name: string;
+    grams: number;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+  }[];
+  followUpNote: string;
+  settings: AISettings;
+}): Promise<AIFoodRecognitionResult> {
+  const { imageDataUrl, previousItems, followUpNote, settings } = params;
+  if (!followUpNote.trim()) {
+    throw new Error('请先输入补充说明再让 AI 重新判断');
+  }
+  const userText = `你刚才对这张照片给出了如下初步识别结果：
+${JSON.stringify(previousItems)}
+
+现在用户补充/纠错说明如下：
+「${followUpNote.trim()}」
+
+请结合原图与用户的补充说明，重新修正菜品名称、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
+
+  return callVisionApi(imageDataUrl, userText, settings);
 }
