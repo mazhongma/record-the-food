@@ -95,6 +95,10 @@ export default function App() {
     daysCount: 1 | 7 | 30;
     seq: number;
   }>({ nutrientKey: 'protein', daysCount: 7, seq: 0 });
+  const [libraryEditNav, setLibraryEditNav] = useState<{ foodId: string; seq: number }>({
+    foodId: '',
+    seq: 0
+  });
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
@@ -170,6 +174,15 @@ export default function App() {
       seq: prev.seq + 1
     }));
     setActiveTab('stats');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEditFoodInLibrary = (foodId: string) => {
+    setLibraryEditNav((prev) => ({
+      foodId,
+      seq: prev.seq + 1
+    }));
+    setActiveTab('library');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -384,6 +397,8 @@ export default function App() {
             onDismissReminder={handleDismissReminder}
             onGoToTrends={() => setActiveTab('trends')}
             onInspectNutrient={handleInspectNutrient}
+            allFoods={allFoods}
+            onEditFoodInLibrary={handleEditFoodInLibrary}
             onDeleteLog={handleDeleteLog}
             onGoToLog={openLogTab}
           />
@@ -448,6 +463,8 @@ export default function App() {
             allFoods={allFoods}
             foodLastUsed={foodLastUsed}
             hiddenPresetCount={hiddenPresets.length}
+            autoEditFoodId={libraryEditNav.foodId}
+            autoEditSeq={libraryEditNav.seq}
             onSaveFoodItem={handleSaveFoodItem}
             onDeleteFood={handleDeleteFood}
             onRestoreHiddenPresets={handleRestoreHiddenPresets}

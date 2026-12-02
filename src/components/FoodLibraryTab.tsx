@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Edit3, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type {
   FoodCategory,
@@ -22,6 +22,8 @@ interface FoodLibraryTabProps {
   allFoods: FoodItem[];
   foodLastUsed: Record<string, number>;
   hiddenPresetCount: number;
+  autoEditFoodId?: string;
+  autoEditSeq?: number;
   onSaveFoodItem: (item: FoodItem) => void;
   onDeleteFood: (item: FoodItem) => void;
   onRestoreHiddenPresets: () => void;
@@ -42,10 +44,13 @@ export function FoodLibraryTab({
   allFoods,
   foodLastUsed,
   hiddenPresetCount,
+  autoEditFoodId,
+  autoEditSeq = 0,
   onSaveFoodItem,
   onDeleteFood,
   onRestoreHiddenPresets
 }: FoodLibraryTabProps) {
+  const editorRef = useRef<HTMLElement>(null);
   const [searchText, setSearchText] = useState('');
   const [onlyCustom, setOnlyCustom] = useState(false);
 
@@ -79,6 +84,13 @@ export function FoodLibraryTab({
     return scaleNutrients(formNutrients, safeGrams);
   }, [formNutrients, gramsPerServing, inputBasis]);
 
+  const scrollToEditorTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(() => {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   const openCreateModal = () => {
     setEditingId(null);
     setEditingIsCustom(true);
@@ -92,6 +104,7 @@ export function FoodLibraryTab({
     setNote('');
     setFormError('');
     setEditingOpen(true);
+    scrollToEditorTop();
   };
 
   const openEditModal = (item: FoodItem) => {
@@ -107,7 +120,19 @@ export function FoodLibraryTab({
     setNote(item.note || '');
     setFormError('');
     setEditingOpen(true);
+    scrollToEditorTop();
   };
+
+  // 支持从首页饮食明细详情卡片一键跳转并自动展开该食物的编辑面板
+  useEffect(() => {
+    if (autoEditSeq > 0 && autoEditFoodId) {
+      const target = allFoods.find((f) => f.id === autoEditFoodId);
+      if (target) {
+        openEditModal(target);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoEditSeq, autoEditFoodId]);
 
   const handleBasisSwitch = (nextBasis: '100g' | 'serving') => {
     if (nextBasis === inputBasis) return;
@@ -174,63 +199,12 @@ export function FoodLibraryTab({
 
   return (
     <>
-      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="card-header" style={{ marginBottom: 0 }}>
-          <h2 className="card-title">食物与自定义模板库</h2>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
-            <Plus size={15} />
-            新建自定义
-          </button>
-        </div>
-        <div className="muted-text">
-          自定义食物优先置顶；所有食物均可直接编辑每份克数（按同比例自动重算营养素）或修改详细营养成分。
-        </div>
-
-        <div style={{ position: 'relative' }}>
-          <Search
-            size={16}
-            color="#a7acb3"
-            style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
-          />
-          <input
-            className="input"
-            style={{ paddingLeft: 36 }}
-            placeholder="搜索食物或自定义对象"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-          />
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button
-            type="button"
-            className={`chip ${!onlyCustom ? 'active' : ''}`}
-            onClick={() => setOnlyCustom(false)}
-          >
-            全部食物（{allFoods.length}）
-          </button>
-          <button
-            type="button"
-            className={`chip ${onlyCustom ? 'active' : ''}`}
-            onClick={() => setOnlyCustom(true)}
-          >
-            只看自定义（{allFoods.filter((f) => f.isCustom).length}）
-          </button>
-          {hiddenPresetCount > 0 && (
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={onRestoreHiddenPresets}
-            >
-              <RotateCcw size={13} />
-              恢复已删内置 ({hiddenPresetCount})
-            </button>
-          )}
-        </div>
-      </section>
-
       {editingOpen && (
-        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 11, border: '1.5px solid var(--accent)' }}>
+        <section
+          ref={editorRef}
+          className="card"
+          style={{ display: 'flex', flexDirection: 'column', gap: 11, border: '1.5px solid var(--accent)' }}
+        >
           <div className="card-header" style={{ marginBottom: 0 }}>
             <h3 className="card-title">{editingId ? '编辑食物预设' : '新建自定义食物对象'}</h3>
             <button
@@ -396,6 +370,61 @@ export function FoodLibraryTab({
           </button>
         </section>
       )}
+
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <h2 className="card-title">食物与自定义模板库</h2>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+            <Plus size={15} />
+            新建自定义
+          </button>
+        </div>
+        <div className="muted-text">
+          自定义食物优先置顶；所有食物均可直接编辑每份克数（按同比例自动重算营养素）或修改详细营养成分。
+        </div>
+
+        <div style={{ position: 'relative' }}>
+          <Search
+            size={16}
+            color="#a7acb3"
+            style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
+          />
+          <input
+            className="input"
+            style={{ paddingLeft: 36 }}
+            placeholder="搜索食物或自定义对象"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+          />
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            className={`chip ${!onlyCustom ? 'active' : ''}`}
+            onClick={() => setOnlyCustom(false)}
+          >
+            全部食物（{allFoods.length}）
+          </button>
+          <button
+            type="button"
+            className={`chip ${onlyCustom ? 'active' : ''}`}
+            onClick={() => setOnlyCustom(true)}
+          >
+            只看自定义（{allFoods.filter((f) => f.isCustom).length}）
+          </button>
+          {hiddenPresetCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={onRestoreHiddenPresets}
+            >
+              <RotateCcw size={13} />
+              恢复已删内置 ({hiddenPresetCount})
+            </button>
+          )}
+        </div>
+      </section>
 
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {filteredFoods.length === 0 ? (

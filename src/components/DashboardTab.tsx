@@ -9,14 +9,17 @@ import {
   ChevronRight,
   ChevronUp,
   Dumbbell,
+  Edit3,
   Plus,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import type { CalorieStatusLevel } from '../data/statusMessages';
 import type {
   DailyExercise,
   DailyTargets,
+  FoodItem,
   FoodLogEntry,
   NutrientKey,
   NutrientMode
@@ -27,6 +30,8 @@ import {
   NUTRIENT_METADATA,
   formatNutrientValue,
   getTodayDateStr,
+  getVisibleNutrientKeys,
+  scaleNutrients,
   shiftDateStr,
   sumNutrients
 } from '../utils/nutrition';
@@ -51,6 +56,8 @@ interface DashboardTabProps {
   onDismissReminder: () => void;
   onGoToTrends: () => void;
   onInspectNutrient: (key: NutrientKey) => void;
+  allFoods: FoodItem[];
+  onEditFoodInLibrary: (foodId: string) => void;
   onDeleteLog: (id: string) => void;
   onGoToLog: () => void;
 }
@@ -138,10 +145,38 @@ export function DashboardTab({
   onDismissReminder,
   onGoToTrends,
   onInspectNutrient,
+  allFoods,
+  onEditFoodInLibrary,
   onDeleteLog,
   onGoToLog
 }: DashboardTabProps) {
   const [calendarExpanded, setCalendarExpanded] = useState(false);
+  const [inspectDetail, setInspectDetail] = useState<{
+    entry: FoodLogEntry;
+    food: FoodItem;
+  } | null>(null);
+  const [detailBasis, setDetailBasis] = useState<'entry' | 'serving' | '100g'>('entry');
+
+  const findMatchedFood = (entry: FoodLogEntry): FoodItem | undefined => {
+    if (entry.foodItemId) {
+      const byId = allFoods.find((f) => f.id === entry.foodItemId);
+      if (byId) return byId;
+    }
+    const cleanName = entry.foodName.trim();
+    return allFoods.find((f) => f.name.trim() === cleanName);
+  };
+
+  const detailNutrients = useMemo(() => {
+    if (!inspectDetail) return null;
+    if (detailBasis === 'entry') return inspectDetail.entry.nutrients;
+    if (detailBasis === '100g') return inspectDetail.food.per100g;
+    return scaleNutrients(inspectDetail.food.per100g, inspectDetail.food.gramsPerServing);
+  }, [inspectDetail, detailBasis]);
+
+  const detailVisibleKeys = useMemo(
+    () => getVisibleNutrientKeys(nutrientMode),
+    [nutrientMode]
+  );
 
   const todayStr = getTodayDateStr();
   const isToday = selectedDate === todayStr;
@@ -571,49 +606,169 @@ export function DashboardTab({
                     <span>{meal.label}</span>
                     <span className="meal-kcal">{mealCal} kcal</span>
                   </div>
-                  {mealLogs.map((entry) => (
-                    <div key={entry.id} className="log-item">
-                      {entry.imageThumb ? (
-                        <img src={entry.imageThumb} alt={entry.foodName} className="log-thumb" />
-                      ) : (
-                        <span className="log-avatar">{entry.foodName.slice(0, 1)}</span>
-                      )}
-                      <div className="log-info">
-                        <div className="log-name">
-                          {entry.foodName}{' '}
-                          {entry.source === 'ai' && <span className="tag tag-ai">AI</span>}
-                          {entry.source === 'custom' && (
-                            <span className="tag tag-custom">自定义</span>
-                          )}
-                        </div>
-                        <div className="log-meta">
-                          {entry.inputMode === 'servings'
-                            ? `${entry.quantity}${entry.servingLabel} · ${entry.totalGrams}g`
-                            : `${entry.totalGrams}g`}
-                          {'  ·  '}蛋 {entry.nutrients.protein} · 碳 {entry.nutrients.carbs} · 脂{' '}
-                          {entry.nutrients.fat}
-                        </div>
-                      </div>
-                      <div className="log-kcal">
-                        {Math.round(entry.nutrients.calories)}
-                        <small>kcal</small>
-                      </div>
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        aria-label={`删除${entry.foodName}`}
-                        onClick={() => onDeleteLog(entry.id)}
+                  {mealLogs.map((entry) => {
+                    const matchedFood = findMatchedFood(entry);
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`log-item ${matchedFood ? 'log-item-clickable' : ''}`}
+                        onClick={() => {
+                          if (!matchedFood) return;
+                          setDetailBasis('entry');
+                          setInspectDetail({ entry, food: matchedFood });
+                        }}
                       >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  ))}
+                        {entry.imageThumb ? (
+                          <img src={entry.imageThumb} alt={entry.foodName} className="log-thumb" />
+                        ) : (
+                          <span className="log-avatar">{entry.foodName.slice(0, 1)}</span>
+                        )}
+                        <div className="log-info">
+                          <div className="log-name">
+                            {entry.foodName}{' '}
+                            {entry.source === 'ai' && <span className="tag tag-ai">AI</span>}
+                            {entry.source === 'custom' && (
+                              <span className="tag tag-custom">自定义</span>
+                            )}
+                          </div>
+                          <div className="log-meta">
+                            {entry.inputMode === 'servings'
+                              ? `${entry.quantity}${entry.servingLabel} · ${entry.totalGrams}g`
+                              : `${entry.totalGrams}g`}
+                            {'  ·  '}蛋 {entry.nutrients.protein} · 碳 {entry.nutrients.carbs} · 脂{' '}
+                            {entry.nutrients.fat}
+                          </div>
+                        </div>
+                        <div className="log-kcal">
+                          {Math.round(entry.nutrients.calories)}
+                          <small>kcal</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="ghost-btn"
+                          aria-label={`删除${entry.foodName}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteLog(entry.id);
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })}
           </div>
         )}
       </section>
+
+      {/* 食物详情卡片（点击今日饮食明细中存在于食物库的食物时展示） */}
+      {inspectDetail && detailNutrients && (
+        <div
+          className="detail-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${inspectDetail.food.name}营养详情`}
+          onClick={() => setInspectDetail(null)}
+        >
+          <section
+            className="card detail-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="card-header" style={{ marginBottom: 4 }}>
+              <div style={{ minWidth: 0 }}>
+                <h3 className="card-title">
+                  {inspectDetail.food.name}
+                  {inspectDetail.food.isCustom ? (
+                    <span className="tag tag-custom">自定义</span>
+                  ) : (
+                    <span className="tag">内置</span>
+                  )}
+                </h3>
+                <div className="muted-text" style={{ marginTop: 2 }}>
+                  {inspectDetail.food.category} · 1{inspectDetail.food.servingLabel}=
+                  {inspectDetail.food.gramsPerServing}g · 当前为
+                  {nutrientMode === 'full' ? '完整营养' : '精简健身'}模式
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭详情"
+                onClick={() => setInspectDetail(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="seg-tabs seg-tabs-3">
+              <button
+                type="button"
+                className={`seg-btn ${detailBasis === 'entry' ? 'active' : ''}`}
+                onClick={() => setDetailBasis('entry')}
+              >
+                本次 ({inspectDetail.entry.totalGrams}g)
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${detailBasis === 'serving' ? 'active' : ''}`}
+                onClick={() => setDetailBasis('serving')}
+              >
+                每1{inspectDetail.food.servingLabel} ({inspectDetail.food.gramsPerServing}g)
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${detailBasis === '100g' ? 'active' : ''}`}
+                onClick={() => setDetailBasis('100g')}
+              >
+                每 100g
+              </button>
+            </div>
+
+            <div className="detail-nutrient-grid">
+              {detailVisibleKeys.map((key) => {
+                const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
+                return (
+                  <div key={key} className="detail-nutrient-cell">
+                    <span className="muted-text">{meta.label.replace('（建议上限）', '')}</span>
+                    <strong>
+                      {formatNutrientValue(key, detailNutrients[key])} {meta.unit}
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+
+            {inspectDetail.food.note && (
+              <div className="muted-text">备注：{inspectDetail.food.note}</div>
+            )}
+
+            <div className="row-2" style={{ marginTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  const targetId = inspectDetail.food.id;
+                  setInspectDetail(null);
+                  onEditFoodInLibrary(targetId);
+                }}
+              >
+                <Edit3 size={15} />
+                编辑该食物
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setInspectDetail(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </>
   );
 }
