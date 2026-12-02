@@ -540,9 +540,15 @@ export function LogMealTab({
                 disabled={aiLoading}
                 onClick={handleRunAI}
               >
-                {aiLoading ? <Loader2 size={17} /> : <Sparkles size={17} />}
+                {aiLoading ? <Loader2 size={17} className="spin" /> : <Sparkles size={17} />}
                 {aiLoading ? 'AI 正在识别食物与重量...' : '开始识别热量与营养'}
               </button>
+              {aiLoading && (
+                <div className="ai-working-bar">
+                  <Loader2 size={16} className="spin" />
+                  <span>正在上传压缩照片并估算菜品重量，通常需要几秒钟...</span>
+                </div>
+              )}
             </>
           )}
 
@@ -677,9 +683,15 @@ export function LogMealTab({
                   disabled={aiRefining || !followUpNote.trim()}
                   onClick={handleRefineAI}
                 >
-                  {aiRefining ? <Loader2 size={15} /> : <RefreshCw size={15} />}
+                  {aiRefining ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
                   {aiRefining ? 'AI 正在结合说明重新判断...' : '提交补充说明，重新判断'}
                 </button>
+                {aiRefining && (
+                  <div className="ai-working-bar">
+                    <Loader2 size={15} className="spin" />
+                    <span>AI 正在结合你的补充说明重新计算营养...</span>
+                  </div>
+                )}
               </div>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#474d55', cursor: 'pointer' }}>

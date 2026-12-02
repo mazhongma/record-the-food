@@ -1,9 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BellRing,
+  Calendar,
   CalendarClock,
+  Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Dumbbell,
   Plus,
   Sparkles,
@@ -46,6 +50,7 @@ interface DashboardTabProps {
   reminderDismissed: boolean;
   onDismissReminder: () => void;
   onGoToTrends: () => void;
+  onInspectNutrient: (key: NutrientKey) => void;
   onDeleteLog: (id: string) => void;
   onGoToLog: () => void;
 }
@@ -90,8 +95,8 @@ function ProgressBar({
 }
 
 function CalorieRing({ value, max }: { value: number; max: number }) {
-  const size = 148;
-  const stroke = 12;
+  const size = 132;
+  const stroke = 11;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const pct = max > 0 ? Math.min(1, value / max) : 0;
@@ -132,9 +137,12 @@ export function DashboardTab({
   reminderDismissed,
   onDismissReminder,
   onGoToTrends,
+  onInspectNutrient,
   onDeleteLog,
   onGoToLog
 }: DashboardTabProps) {
+  const [calendarExpanded, setCalendarExpanded] = useState(false);
+
   const todayStr = getTodayDateStr();
   const isToday = selectedDate === todayStr;
   const { title: dateTitle, week: dateWeek } = formatDateTitle(selectedDate);
@@ -161,7 +169,12 @@ export function DashboardTab({
     const current = total[key];
     const goal = targets.nutrients[key];
     return (
-      <div key={key} className="nutrient-row">
+      <button
+        key={key}
+        type="button"
+        className="nutrient-row clickable-row"
+        onClick={() => onInspectNutrient(key)}
+      >
         <div className="nutrient-row-head">
           <span>{meta.label.replace('（建议上限）', '')}</span>
           <span className="nutrient-row-val">
@@ -174,7 +187,7 @@ export function DashboardTab({
           </span>
         </div>
         <ProgressBar value={current} max={goal} color={color} isUpperLimit={meta.isUpperLimit} />
-      </div>
+      </button>
     );
   };
 
@@ -186,61 +199,190 @@ export function DashboardTab({
 
   return (
     <>
-      {/* 日期 + 周视图 */}
-      <section className="card">
-        <div className="row-between">
-          <div>
-            <h2 className="date-title">
-              {dateTitle}
-              {isToday && <span className="today-tag">今天</span>}
-            </h2>
-            <div className="date-sub">
-              {dateWeek} · 已记录 {dayLogs.length} 项
-            </div>
+      {/* 紧凑单行日历条（点击日期可展开/收起本周日历） */}
+      <section className="card compact-date-card">
+        <div className="compact-date-row">
+          <button
+            type="button"
+            className="icon-btn compact-icon-btn"
+            aria-label="前一天"
+            onClick={() => onChangeDate(shiftDateStr(selectedDate, -1))}
+          >
+            <ChevronLeft size={16} />
+          </button>
+
+          <button
+            type="button"
+            className="compact-date-trigger"
+            onClick={() => setCalendarExpanded((v) => !v)}
+          >
+            <Calendar size={14} color="var(--accent-ink)" />
+            <span className="compact-date-text">
+              {dateTitle} {dateWeek}
+            </span>
+            {isToday && <span className="today-tag">今天</span>}
+            {calendarExpanded ? <ChevronUp size={14} color="var(--muted)" /> : <ChevronDown size={14} color="var(--muted)" />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn compact-icon-btn"
+            aria-label="后一天"
+            onClick={() => onChangeDate(shiftDateStr(selectedDate, 1))}
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+
+        {calendarExpanded && (
+          <div className="week-strip" style={{ marginTop: 10 }}>
+            {weekDates.map((d, i) => {
+              const cls = [
+                'day-cell',
+                d === selectedDate ? 'selected' : '',
+                d === todayStr ? 'is-today' : '',
+                datesWithLogs.has(d) ? 'has-log' : '',
+                d > todayStr ? 'is-future' : ''
+              ]
+                .filter(Boolean)
+                .join(' ');
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  className={cls}
+                  onClick={() => {
+                    onChangeDate(d);
+                    setCalendarExpanded(false);
+                  }}
+                >
+                  <span className="day-week">{WEEK_LABELS[i]}</span>
+                  <span className="day-num">{Number(d.slice(8))}</span>
+                  <span className="day-dot" />
+                </button>
+              );
+            })}
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="上一周"
-              onClick={() => onChangeDate(shiftDateStr(selectedDate, -7))}
-            >
-              <ChevronLeft size={17} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="下一周"
-              onClick={() => onChangeDate(shiftDateStr(selectedDate, 7))}
-            >
-              <ChevronRight size={17} />
-            </button>
+        )}
+      </section>
+
+      {/* 首屏核心 1：热量预算（总热量 + 三大营养素） */}
+      <section className="card" style={{ padding: '14px 15px' }}>
+        <div className="card-header" style={{ marginBottom: 8 }}>
+          <span className="section-label">今日热量预算 · 已达 {pct}%</span>
+          {targets.isCustomOverride && <span className="tag tag-custom">已按微调目标</span>}
+        </div>
+
+        <div className={`status-banner status-${calorieStatus}`} style={{ padding: '8px 10px', fontSize: 12.5 }}>
+          <Sparkles size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>{statusBanner.title}：</strong>
+            {statusBanner.text}
           </div>
         </div>
 
-        <div className="week-strip">
-          {weekDates.map((d, i) => {
-            const cls = [
-              'day-cell',
-              d === selectedDate ? 'selected' : '',
-              d === todayStr ? 'is-today' : '',
-              datesWithLogs.has(d) ? 'has-log' : '',
-              d > todayStr ? 'is-future' : ''
-            ]
-              .filter(Boolean)
-              .join(' ');
-            return (
-              <button key={d} type="button" className={cls} onClick={() => onChangeDate(d)}>
-                <span className="day-week">{WEEK_LABELS[i]}</span>
-                <span className="day-num">{Number(d.slice(8))}</span>
-                <span className="day-dot" />
-              </button>
-            );
-          })}
+        <button
+          type="button"
+          className="hero-top clickable-hero"
+          aria-label="查看今日热量来源统计"
+          onClick={() => onInspectNutrient('calories')}
+        >
+          <div className="ring-wrap">
+            <CalorieRing value={total.calories} max={target} />
+            <div className="ring-center">
+              <span
+                className="ring-num"
+                style={{ fontSize: 27, color: remaining < 0 ? 'var(--danger)' : 'var(--ink)' }}
+              >
+                {Math.abs(remaining)}
+              </span>
+              <span className="ring-cap">{remaining >= 0 ? '还可摄入 kcal' : '已超出 kcal'}</span>
+              <span className="ring-tap-hint">点击看占比 ›</span>
+            </div>
+          </div>
+
+          <div className="stat-list">
+            <div className="stat">
+              <span className="stat-label">目标</span>
+              <span className="stat-val">
+                {target}
+                <small>kcal</small>
+              </span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">已摄入</span>
+              <span className="stat-val">
+                {Math.round(total.calories)}
+                <small>kcal</small>
+              </span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">运动消耗</span>
+              <span className="stat-val" style={{ color: 'var(--accent-ink)' }}>
+                +{targets.exerciseBurn}
+                <small>kcal</small>
+              </span>
+            </div>
+          </div>
+        </button>
+
+        <div className="macro-grid" style={{ marginTop: 10 }}>
+          {macros.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              className="macro-box clickable-macro"
+              aria-label={`查看今日${m.label}统计`}
+              onClick={() => onInspectNutrient(m.key)}
+            >
+              <span className="macro-name">
+                <span className="dot" style={{ background: m.color }} />
+                {m.label}
+                <span className="macro-arrow">›</span>
+              </span>
+              <span className="macro-val">
+                {formatNutrientValue(m.key, total[m.key])}
+                <small> / {targets.nutrients[m.key]}g</small>
+              </span>
+              <ProgressBar value={total[m.key]} max={targets.nutrients[m.key]} color={m.color} />
+            </button>
+          ))}
+        </div>
+
+        <div className="nutrient-grid-2" style={{ marginTop: 10 }}>
+          {renderNutrientCell('fiber', 'var(--fiber)')}
+          {renderNutrientCell('sodium', 'var(--sodium)')}
+        </div>
+
+        <div className="formula" style={{ marginTop: 10 }}>
+          <span>总消耗</span>
+          <span className="f-item">基础代谢 {targets.bmr}</span>+
+          <span className="f-item">日常 {dailyActivity}</span>+
+          <span className="f-item">运动 {targets.exerciseBurn}</span>=
+          <span className="f-total">{targets.tdee} kcal</span>
         </div>
       </section>
 
-      {/* 当天首次打开提醒昨日饮食状况 */}
+      {/* 首屏核心 2：独立「记一餐」快捷跳转卡片 */}
+      <button type="button" className="card quick-log-card" onClick={onGoToLog}>
+        <div className="quick-log-left">
+          <span className="quick-log-icon">
+            <Camera size={21} />
+          </span>
+          <div>
+            <div className="quick-log-title">记一餐</div>
+            <div className="quick-log-sub">
+              选餐别 · 拍照 AI 估重或从食物库记份量（今日已记 {dayLogs.length} 项）
+            </div>
+          </div>
+        </div>
+        <span className="quick-log-cta">
+          <Plus size={15} />
+          去记录
+        </span>
+      </button>
+
+      {/* 昨日饮食回顾（当天首次打开提示，点不再提醒当天隐藏） */}
       {!yesterdayDismissed && (
         <section className="card yesterday-card">
           <div className="row-between" style={{ alignItems: 'flex-start' }}>
@@ -285,91 +427,7 @@ export function DashboardTab({
         </section>
       )}
 
-      {/* 热量主卡 */}
-      <section className="card">
-        <div className="card-header">
-          <span className="section-label">热量预算 · 已达 {pct}%</span>
-          {targets.isCustomOverride && <span className="tag tag-custom">已按微调目标</span>}
-        </div>
-
-        <div className={`status-banner status-${calorieStatus}`}>
-          <Sparkles size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>{statusBanner.title}：</strong>
-            {statusBanner.text}
-          </div>
-        </div>
-
-        <div className="hero-top" style={{ marginTop: 14 }}>
-          <div className="ring-wrap">
-            <CalorieRing value={total.calories} max={target} />
-            <div className="ring-center">
-              <span
-                className="ring-num"
-                style={{ color: remaining < 0 ? 'var(--danger)' : 'var(--ink)' }}
-              >
-                {Math.abs(remaining)}
-              </span>
-              <span className="ring-cap">{remaining >= 0 ? '还可摄入 kcal' : '已超出 kcal'}</span>
-            </div>
-          </div>
-
-          <div className="stat-list">
-            <div className="stat">
-              <span className="stat-label">目标</span>
-              <span className="stat-val">
-                {target}
-                <small>kcal</small>
-              </span>
-            </div>
-            <div className="stat">
-              <span className="stat-label">已摄入</span>
-              <span className="stat-val">
-                {Math.round(total.calories)}
-                <small>kcal</small>
-              </span>
-            </div>
-            <div className="stat">
-              <span className="stat-label">运动消耗</span>
-              <span className="stat-val" style={{ color: 'var(--accent-ink)' }}>
-                +{targets.exerciseBurn}
-                <small>kcal</small>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="macro-grid" style={{ marginTop: 16 }}>
-          {macros.map((m) => (
-            <div key={m.key} className="macro-box">
-              <span className="macro-name">
-                <span className="dot" style={{ background: m.color }} />
-                {m.label}
-              </span>
-              <span className="macro-val">
-                {formatNutrientValue(m.key, total[m.key])}
-                <small> / {targets.nutrients[m.key]}g</small>
-              </span>
-              <ProgressBar value={total[m.key]} max={targets.nutrients[m.key]} color={m.color} />
-            </div>
-          ))}
-        </div>
-
-        <div className="nutrient-grid-2" style={{ marginTop: 14 }}>
-          {renderNutrientCell('fiber', 'var(--fiber)')}
-          {renderNutrientCell('sodium', 'var(--sodium)')}
-        </div>
-
-        <div className="formula">
-          <span>总消耗</span>
-          <span className="f-item">基础代谢 {targets.bmr}</span>+
-          <span className="f-item">日常活动 {dailyActivity}</span>+
-          <span className="f-item">运动 {targets.exerciseBurn}</span>=
-          <span className="f-total">{targets.tdee} kcal</span>
-        </div>
-      </section>
-
-      {/* 运动 */}
+      {/* 今日运动 */}
       <section className="card">
         <div className="row-between">
           <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
@@ -455,12 +513,14 @@ export function DashboardTab({
         )}
       </section>
 
+      {/* 完整模式微营养素 */}
       {nutrientMode === 'full' && (
         <section className="card">
           <div className="card-header">
             <span className="section-label">微量营养素</span>
-            <span className="muted-text">参考成年人每日推荐量</span>
+            <span className="muted-text">点击单项看占比</span>
           </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div>
               <div className="field-label" style={{ marginBottom: 8 }}>
@@ -486,7 +546,7 @@ export function DashboardTab({
       {/* 饮食记录 */}
       <section className="card">
         <div className="card-header">
-          <span className="section-label">饮食记录</span>
+          <span className="section-label">今日饮食明细</span>
           <button type="button" className="btn btn-primary btn-sm" onClick={onGoToLog}>
             <Plus size={15} />
             记一餐
@@ -495,10 +555,7 @@ export function DashboardTab({
 
         {dayLogs.length === 0 ? (
           <div className="empty-state">
-            <p>这一天还没有记录，拍照或从食物库选一份吧</p>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onGoToLog}>
-              添加第一餐
-            </button>
+            <p>这一天还没有记录，点击上方「记一餐」开始吧</p>
           </div>
         ) : (
           <div>

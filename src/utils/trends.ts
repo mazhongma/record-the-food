@@ -1,5 +1,16 @@
-import type { DailyExercise, FoodLogEntry, UserProfile } from '../types/nutrition';
-import { calculateDailyTargets, shiftDateStr, sumNutrients } from './nutrition.ts';
+import type {
+  DailyExercise,
+  FoodItem,
+  FoodLogEntry,
+  NutrientKey,
+  UserProfile
+} from '../types/nutrition';
+import {
+  NUTRIENT_METADATA,
+  calculateDailyTargets,
+  shiftDateStr,
+  sumNutrients
+} from './nutrition.ts';
 
 export interface DailyTrendPoint {
   date: string;
@@ -280,5 +291,142 @@ export function buildMonthStats(
     avgTargetCalories,
     topFoods,
     dailyRows
+  };
+}
+
+export interface FoodNutrientShare {
+  foodName: string;
+  value: number;
+  totalGrams: number;
+  count: number;
+  percentOfPie: number; // 占圆盘总量的百分比 (0~100)
+  percentOfIntake: number; // 占实际摄入总量的百分比 (0~100)
+}
+
+export interface NutrientPieStats {
+  nutrientKey: NutrientKey;
+  label: string;
+  unit: string;
+  daysCount: 1 | 7 | 30;
+  startDate: string;
+  endDate: string;
+  totalIntake: number;
+  totalRecommended: number;
+  pieTotal: number;
+  isExceeded: boolean;
+  remainingGap: number; // 未超出时距离推荐量的差额；超出时为 0
+  remainingPercent: number;
+  completionPercent: number; // totalIntake / totalRecommended * 100
+  loggedDays: number;
+  items: FoodNutrientShare[];
+}
+
+/**
+ * 统计指定时间范围（当天 / 近7天 / 近30天）内，某项营养素中各食物的占比：
+ * - 按食物名称（或同一食物卡片）合并统计，不同克数的同一食物合并为一项
+ * - 若总摄入 > 推荐总量：圆盘总量 = 实际总摄入
+ * - 若总摄入 <= 推荐总量：圆盘总量 = 推荐总量（空余部分为“距离推荐量还差”）
+ */
+export function buildNutrientPieStats(params: {
+  endDateStr: string;
+  daysCount: 1 | 7 | 30;
+  nutrientKey: NutrientKey;
+  logs: FoodLogEntry[];
+  dailyExercises: Record<string, DailyExercise>;
+  profile: UserProfile;
+  allFoods?: FoodItem[];
+}): NutrientPieStats {
+  const { endDateStr, daysCount, nutrientKey, logs, dailyExercises, profile, allFoods = [] } =
+    params;
+
+  const meta = NUTRIENT_METADATA.find((m) => m.key === nutrientKey)!;
+  const decimals = meta.decimals;
+  const roundVal = (n: number) => {
+    const f = Math.pow(10, decimals);
+    return Math.round(n * f) / f;
+  };
+
+  const validDates = new Set<string>();
+  let totalRecommendedRaw = 0;
+  const startDate = shiftDateStr(endDateStr, -(daysCount - 1));
+
+  for (let i = 0; i < daysCount; i++) {
+    const date = shiftDateStr(endDateStr, -i);
+    validDates.add(date);
+    const targets = calculateDailyTargets(profile, dailyExercises[date]);
+    totalRecommendedRaw += targets.nutrients[nutrientKey] || 0;
+  }
+
+  const cardNameById = new Map<string, string>();
+  for (const food of allFoods) {
+    cardNameById.set(food.id, food.name.trim());
+  }
+
+  const grouped = new Map<string, { value: number; totalGrams: number; count: number }>();
+  const loggedDateSet = new Set<string>();
+  let totalIntakeRaw = 0;
+
+  for (const entry of logs) {
+    if (!validDates.has(entry.date)) continue;
+    loggedDateSet.add(entry.date);
+    const amount = entry.nutrients[nutrientKey] || 0;
+    totalIntakeRaw += amount;
+    if (amount <= 0) continue;
+
+    // 同一食物卡片或同一食物名称合并在一起统计
+    const resolvedName =
+      (entry.foodItemId ? cardNameById.get(entry.foodItemId) : undefined) ||
+      entry.foodName.trim() ||
+      '未命名食物';
+
+    const prev = grouped.get(resolvedName) ?? { value: 0, totalGrams: 0, count: 0 };
+    grouped.set(resolvedName, {
+      value: prev.value + amount,
+      totalGrams: prev.totalGrams + (entry.totalGrams || 0),
+      count: prev.count + 1
+    });
+  }
+
+  const totalIntake = roundVal(totalIntakeRaw);
+  const totalRecommended = roundVal(totalRecommendedRaw);
+  const isExceeded = totalIntake > totalRecommended;
+  const pieTotal = isExceeded ? totalIntake : Math.max(totalRecommended, 0);
+  const remainingGap = isExceeded ? 0 : roundVal(Math.max(0, totalRecommended - totalIntake));
+  const remainingPercent =
+    pieTotal > 0 && remainingGap > 0 ? Math.round((remainingGap / pieTotal) * 1000) / 10 : 0;
+  const completionPercent =
+    totalRecommended > 0 ? Math.round((totalIntake / totalRecommended) * 1000) / 10 : 0;
+
+  const items: FoodNutrientShare[] = Array.from(grouped.entries())
+    .map(([foodName, stat]) => {
+      const value = roundVal(stat.value);
+      return {
+        foodName,
+        value,
+        totalGrams: Math.round(stat.totalGrams * 10) / 10,
+        count: stat.count,
+        percentOfPie: pieTotal > 0 ? Math.round((stat.value / pieTotal) * 1000) / 10 : 0,
+        percentOfIntake:
+          totalIntakeRaw > 0 ? Math.round((stat.value / totalIntakeRaw) * 1000) / 10 : 0
+      };
+    })
+    .sort((a, b) => b.value - a.value);
+
+  return {
+    nutrientKey,
+    label: meta.label.replace('（建议上限）', ''),
+    unit: meta.unit,
+    daysCount,
+    startDate,
+    endDate: endDateStr,
+    totalIntake,
+    totalRecommended,
+    pieTotal,
+    isExceeded,
+    remainingGap,
+    remainingPercent,
+    completionPercent,
+    loggedDays: loggedDateSet.size,
+    items
   };
 }

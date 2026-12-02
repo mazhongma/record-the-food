@@ -18,6 +18,7 @@ import {
   buildLocalFallbackMarkdown,
   generateMonthlyMarkdownWithAI
 } from '../services/aiSummary';
+import { exportTextFile } from '../utils/fileExport';
 import {
   buildDailySeries,
   buildMonthStats,
@@ -166,16 +167,11 @@ export function TrendsTab({
     setMdToast(`已生成 ${summaryMonth} 基础数据版 Markdown`);
   };
 
-  const handleDownloadMd = () => {
+  const handleDownloadMd = async () => {
     if (!mdContent) return;
-    const blob = new Blob([mdContent], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `饮食健身总结-${summaryMonth}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setMdToast(`已触发下载：饮食健身总结-${summaryMonth}.md`);
+    const filename = `饮食健身总结-${summaryMonth}.md`;
+    const res = await exportTextFile(filename, mdContent, 'text/markdown;charset=utf-8');
+    setMdToast(res.message);
   };
 
   const handleCopyMd = async () => {
@@ -443,13 +439,20 @@ export function TrendsTab({
             disabled={mdLoading}
             onClick={handleGenerateAIReport}
           >
-            {mdLoading ? <Loader2 size={16} /> : <Sparkles size={16} />}
+            {mdLoading ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
             {mdLoading ? 'AI 正在写月报...' : 'AI 生成月度总结'}
           </button>
           <button type="button" className="btn btn-secondary" onClick={handleGenerateLocalReport}>
             离线生成基础版
           </button>
         </div>
+
+        {mdLoading && (
+          <div className="ai-working-bar">
+            <Loader2 size={16} className="spin" />
+            <span>正在汇总整月数据并由 AI 撰写 Markdown 报告，请稍候...</span>
+          </div>
+        )}
 
         {mdError && <div className="alert alert-error">{mdError}</div>}
         {mdToast && <div className="alert alert-success">{mdToast}</div>}

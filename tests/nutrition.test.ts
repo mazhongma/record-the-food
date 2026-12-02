@@ -20,6 +20,7 @@ import {
 import {
   buildDailySeries,
   buildMonthStats,
+  buildNutrientPieStats,
   buildYesterdayRecap,
   getMonthlyReminderInfo
 } from '../src/utils/trends.ts';
@@ -236,5 +237,96 @@ assert.equal(yRecap.hasData, true);
 assert.equal(yRecap.calories, 182);
 const yEmpty = buildYesterdayRecap('2026-12-05', sampleLogs, {}, baseProfile);
 assert.equal(yEmpty.hasData, false);
+
+// 13. 验证统计圆盘图：同食物（50g 鸡蛋 + 100g 鸡蛋）合并统计；未超推荐量按推荐量为总圆盘；超出按总摄入为总圆盘
+const pieTestLogs = [
+  {
+    id: 'egg-50',
+    date: '2026-12-02',
+    mealType: 'breakfast' as const,
+    foodName: '水煮鸡蛋',
+    source: 'custom' as const,
+    foodItemId: 'custom-egg-1',
+    inputMode: 'grams' as const,
+    quantity: 50,
+    gramsPerServing: 50,
+    servingLabel: '个',
+    totalGrams: 50,
+    nutrients: createEmptyNutrients({ protein: 6.3, sodium: 66 }),
+    createdAt: 1
+  },
+  {
+    id: 'egg-100',
+    date: '2026-12-02',
+    mealType: 'lunch' as const,
+    foodName: '水煮鸡蛋',
+    source: 'custom' as const,
+    foodItemId: 'custom-egg-1',
+    inputMode: 'grams' as const,
+    quantity: 100,
+    gramsPerServing: 50,
+    servingLabel: '个',
+    totalGrams: 100,
+    nutrients: createEmptyNutrients({ protein: 12.6, sodium: 132 }),
+    createdAt: 2
+  },
+  {
+    id: 'chicken-big',
+    date: '2026-12-02',
+    mealType: 'dinner' as const,
+    foodName: '鸡胸肉',
+    source: 'preset' as const,
+    foodItemId: 'preset-maixiaobao-chicken',
+    inputMode: 'grams' as const,
+    quantity: 400,
+    gramsPerServing: 50,
+    servingLabel: '袋',
+    totalGrams: 400,
+    nutrients: createEmptyNutrients({ protein: 85.6, sodium: 2656 }),
+    createdAt: 3
+  }
+];
+
+// 未超推荐量：蛋白质摄入 104.5g <= 推荐 140g -> 总圆盘 = 140g，且 50g+100g 鸡蛋合并为 1 项 150g / 18.9g 蛋白
+const proteinPie = buildNutrientPieStats({
+  endDateStr: '2026-12-02',
+  daysCount: 1,
+  nutrientKey: 'protein',
+  logs: pieTestLogs,
+  dailyExercises: {},
+  profile: baseProfile
+});
+assert.equal(proteinPie.isExceeded, false);
+assert.equal(proteinPie.pieTotal, proteinPie.totalRecommended);
+assert.equal(proteinPie.items.length, 2);
+const mergedEgg = proteinPie.items.find((i) => i.foodName === '水煮鸡蛋')!;
+assert.equal(mergedEgg.count, 2);
+assert.equal(mergedEgg.totalGrams, 150);
+assert.equal(mergedEgg.value, 18.9);
+assert.equal(proteinPie.remainingGap, 35.5);
+
+// 超出推荐量：钠摄入 2854mg > 推荐 2000mg -> 总圆盘 = 2854mg，remainingGap = 0
+const sodiumPie = buildNutrientPieStats({
+  endDateStr: '2026-12-02',
+  daysCount: 1,
+  nutrientKey: 'sodium',
+  logs: pieTestLogs,
+  dailyExercises: {},
+  profile: baseProfile
+});
+assert.equal(sodiumPie.isExceeded, true);
+assert.equal(sodiumPie.pieTotal, 2854);
+assert.equal(sodiumPie.remainingGap, 0);
+
+// 7天/30天推荐总量按对应天数累加
+const proteinPie7 = buildNutrientPieStats({
+  endDateStr: '2026-12-02',
+  daysCount: 7,
+  nutrientKey: 'protein',
+  logs: pieTestLogs,
+  dailyExercises: {},
+  profile: baseProfile
+});
+assert.equal(proteinPie7.totalRecommended, proteinPie.totalRecommended * 7);
 
 console.log('All nutrition algorithm tests passed!');

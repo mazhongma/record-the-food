@@ -1,92 +1,145 @@
 /**
- * 仅开发环境使用：访问 ?demo=1 时写入一组示例数据，方便预览界面设计效果。
+ * 仅开发环境使用：访问 ?demo=1 时写入恰好 10 天的完整测试数据，方便预览统计圆盘图、趋势曲线与各页面效果。
  * 生产构建中 import.meta.env.DEV 为 false，此逻辑不会执行。
  */
 import { PRESET_FOODS } from '../data/presetFoods';
-import type { DailyExercise, ExerciseType, FoodLogEntry, MealType } from '../types/nutrition';
-import { createEmptyNutrients, getTodayDateStr, scaleNutrients, shiftDateStr } from '../utils/nutrition';
+import type {
+  DailyExercise,
+  ExerciseType,
+  FoodItem,
+  FoodLogEntry,
+  MealType
+} from '../types/nutrition';
+import {
+  createEmptyNutrients,
+  getTodayDateStr,
+  scaleNutrients,
+  shiftDateStr
+} from '../utils/nutrition';
 
-type PlanItem = [foodId: string, meal: MealType, servings: number];
+const CUSTOM_EGG: FoodItem = {
+  id: 'custom-demo-egg',
+  name: '水煮鸡蛋',
+  category: '肉蛋奶',
+  isCustom: true,
+  servingLabel: '个',
+  gramsPerServing: 50,
+  note: '测试自定义卡片（1 个约 50g）',
+  per100g: createEmptyNutrients({
+    calories: 144,
+    protein: 12.6,
+    carbs: 1.1,
+    fat: 9.5,
+    fiber: 0,
+    sodium: 132,
+    calcium: 56,
+    iron: 2.0,
+    potassium: 138,
+    magnesium: 12,
+    zinc: 1.3,
+    selenium: 30,
+    vitaminA: 234,
+    vitaminC: 0,
+    vitaminD: 2.0,
+    vitaminB1: 0.11,
+    vitaminB2: 0.45,
+    vitaminB6: 0.17
+  })
+};
 
-const DAY_PLANS: PlanItem[][] = [
+type PlanEntry = {
+  foodId: string;
+  meal: MealType;
+  grams: number;
+};
+
+// 3 套日常食谱轮换覆盖连续 10 天（包含同天 50g 鸡蛋 + 100g 鸡蛋，方便验证合并统计）
+const DAY_PLANS: PlanEntry[][] = [
   [
-    ['preset-bcpark-toast', 'breakfast', 2],
-    ['preset-ouya-milk', 'breakfast', 1],
-    ['preset-maixiaobao-chicken', 'lunch', 3],
-    ['preset-cabbage', 'lunch', 2],
-    ['preset-whey-30g', 'snack', 1],
-    ['preset-banana', 'snack', 1],
-    ['preset-maixiaobao-chicken', 'dinner', 2],
-    ['preset-purple-cabbage', 'dinner', 1.5],
-    ['preset-tomato', 'dinner', 1]
+    { foodId: 'custom-demo-egg', meal: 'breakfast', grams: 50 }, // 1 个鸡蛋
+    { foodId: 'preset-bcpark-toast', meal: 'breakfast', grams: 80 },
+    { foodId: 'preset-ouya-milk', meal: 'breakfast', grams: 250 },
+    { foodId: 'custom-demo-egg', meal: 'lunch', grams: 100 }, // 2 个鸡蛋 -> 应与早餐 50g 合并为 150g
+    { foodId: 'preset-maixiaobao-chicken', meal: 'lunch', grams: 150 },
+    { foodId: 'preset-cabbage', meal: 'lunch', grams: 200 },
+    { foodId: 'preset-whey-30g', meal: 'snack', grams: 30 },
+    { foodId: 'preset-electrolyte-3g', meal: 'snack', grams: 3 },
+    { foodId: 'preset-banana', meal: 'snack', grams: 110 },
+    { foodId: 'preset-maixiaobao-chicken', meal: 'dinner', grams: 100 },
+    { foodId: 'preset-purple-cabbage', meal: 'dinner', grams: 150 },
+    { foodId: 'preset-tomato', meal: 'dinner', grams: 150 }
   ],
   [
-    ['preset-bcpark-toast', 'breakfast', 2],
-    ['preset-ouya-milk', 'breakfast', 1],
-    ['preset-kiwi', 'breakfast', 1],
-    ['preset-maixiaobao-chicken', 'lunch', 2],
-    ['preset-bcpark-toast', 'lunch', 2],
-    ['preset-nuts', 'snack', 1],
-    ['preset-whey-30g', 'dinner', 1],
-    ['preset-cabbage', 'dinner', 2],
-    ['preset-dark-choc-72', 'snack', 2]
+    { foodId: 'custom-demo-egg', meal: 'breakfast', grams: 100 },
+    { foodId: 'preset-bcpark-toast', meal: 'breakfast', grams: 80 },
+    { foodId: 'preset-ouya-milk', meal: 'breakfast', grams: 250 },
+    { foodId: 'preset-kiwi', meal: 'breakfast', grams: 80 },
+    { foodId: 'preset-maixiaobao-chicken', meal: 'lunch', grams: 150 },
+    { foodId: 'preset-bcpark-toast', meal: 'lunch', grams: 80 },
+    { foodId: 'preset-nuts', meal: 'snack', grams: 25 },
+    { foodId: 'preset-dark-choc-72', meal: 'snack', grams: 10 },
+    { foodId: 'preset-whey-30g', meal: 'dinner', grams: 30 },
+    { foodId: 'preset-cabbage', meal: 'dinner', grams: 220 },
+    { foodId: 'preset-tomato', meal: 'dinner', grams: 150 }
   ],
   [
-    ['preset-ouya-milk', 'breakfast', 1],
-    ['preset-green-apple', 'breakfast', 1],
-    ['preset-maixiaobao-chicken', 'lunch', 3],
-    ['preset-bcpark-toast', 'lunch', 3],
-    ['preset-electrolyte-3g', 'snack', 1],
-    ['preset-whey-30g', 'snack', 1],
-    ['preset-tomato', 'dinner', 2],
-    ['preset-purple-cabbage', 'dinner', 1]
+    { foodId: 'preset-ouya-milk', meal: 'breakfast', grams: 250 },
+    { foodId: 'preset-green-apple', meal: 'breakfast', grams: 180 },
+    { foodId: 'custom-demo-egg', meal: 'breakfast', grams: 50 },
+    { foodId: 'preset-maixiaobao-chicken', meal: 'lunch', grams: 200 },
+    { foodId: 'preset-bcpark-toast', meal: 'lunch', grams: 120 },
+    { foodId: 'preset-electrolyte-3g', meal: 'snack', grams: 3 },
+    { foodId: 'preset-whey-30g', meal: 'snack', grams: 30 },
+    { foodId: 'preset-nuts', meal: 'snack', grams: 25 },
+    { foodId: 'preset-purple-cabbage', meal: 'dinner', grams: 180 },
+    { foodId: 'preset-tomato', meal: 'dinner', grams: 180 },
+    { foodId: 'custom-demo-egg', meal: 'dinner', grams: 100 }
   ]
 ];
 
 const EXERCISE_PLAN: Record<number, [ExerciseType, number]> = {
   0: ['strength', 60],
-  2: ['jogging', 35],
+  1: ['jogging', 35],
   3: ['strength', 55],
-  5: ['hiit', 25],
-  7: ['strength', 60],
-  9: ['cycling', 45],
-  10: ['strength', 50],
-  12: ['jogging', 40]
+  4: ['cycling', 45],
+  6: ['hiit', 30],
+  7: ['strength', 50],
+  9: ['walking', 50]
 };
 
 export function seedDemoData(): void {
   const today = getTodayDateStr();
+  const allPool: FoodItem[] = [CUSTOM_EGG, ...PRESET_FOODS];
   const logs: FoodLogEntry[] = [];
   const exercises: Record<string, DailyExercise> = {};
   const lastUsed: Record<string, number> = {};
-  let ts = Date.now() - 20 * 86400000;
+  let ts = Date.now() - 10 * 86400000;
 
-  for (let offset = 20; offset >= 0; offset--) {
+  // 精确生成包含今天在内的连续 10 天记录（offset = 9 到 0，共 10 天）
+  for (let offset = 9; offset >= 0; offset--) {
     const date = shiftDateStr(today, -offset);
-    if (offset === 4 || offset === 11) continue; // 留两天空白，模拟漏记
-    let plan = DAY_PLANS[offset % DAY_PLANS.length];
-    if (offset === 0) {
-      // 今天只吃了早餐、午餐和加餐
-      plan = plan.filter(([, meal]) => meal !== 'dinner');
-    }
-    plan.forEach(([foodId, meal, servings], idx) => {
-      const food = PRESET_FOODS.find((f) => f.id === foodId);
+    const plan = DAY_PLANS[offset % DAY_PLANS.length];
+
+    plan.forEach((entry, idx) => {
+      const food = allPool.find((f) => f.id === entry.foodId);
       if (!food) return;
-      const grams = Math.round(food.gramsPerServing * servings * 10) / 10;
       ts += 60000;
+      const isGramsMode = entry.grams % food.gramsPerServing !== 0;
+      const servings = Math.round((entry.grams / food.gramsPerServing) * 10) / 10;
+
       logs.push({
-        id: `demo-${date}-${idx}`,
+        id: `demo10-${date}-${idx}`,
         date,
-        mealType: meal,
+        mealType: entry.meal,
         foodName: food.name,
-        source: 'preset',
+        source: food.isCustom ? 'custom' : 'preset',
         foodItemId: food.id,
-        inputMode: 'servings',
-        quantity: servings,
+        inputMode: isGramsMode ? 'grams' : 'servings',
+        quantity: isGramsMode ? entry.grams : servings,
         gramsPerServing: food.gramsPerServing,
         servingLabel: food.servingLabel,
-        totalGrams: grams,
-        nutrients: scaleNutrients(food.per100g, grams),
+        totalGrams: entry.grams,
+        nutrients: scaleNutrients(food.per100g, entry.grams),
         createdAt: ts
       });
       lastUsed[food.id] = ts;
@@ -98,29 +151,6 @@ export function seedDemoData(): void {
       : { exercised: false, exerciseType: 'strength', durationMinutes: 45 };
   }
 
-  // 今天加一条 AI 拍照识别记录
-  logs.push({
-    id: 'demo-ai-today',
-    date: today,
-    mealType: 'lunch',
-    foodName: '番茄炒蛋',
-    source: 'ai',
-    inputMode: 'grams',
-    quantity: 180,
-    gramsPerServing: 180,
-    servingLabel: '份',
-    totalGrams: 180,
-    nutrients: createEmptyNutrients({
-      calories: 194,
-      protein: 10.6,
-      carbs: 8.1,
-      fat: 13.3,
-      fiber: 1.4,
-      sodium: 520
-    }),
-    createdAt: Date.now()
-  });
-
   localStorage.setItem(
     'fitbite_v1_profile',
     JSON.stringify({
@@ -130,26 +160,29 @@ export function seedDemoData(): void {
       weightKg: 70,
       activityLevel: 'light',
       goal: 'cut',
-      nutrientMode: 'simple'
+      nutrientMode: 'full'
     })
   );
+  localStorage.setItem('fitbite_v1_custom_foods', JSON.stringify([CUSTOM_EGG]));
+  localStorage.setItem('fitbite_v1_hidden_presets', JSON.stringify([]));
   localStorage.setItem('fitbite_v1_logs', JSON.stringify(logs));
   localStorage.setItem('fitbite_v1_daily_exercises', JSON.stringify(exercises));
   localStorage.setItem('fitbite_v1_food_last_used', JSON.stringify(lastUsed));
+  localStorage.removeItem('fitbite_v1_dismissed_yesterday_date');
   localStorage.setItem(
     'fitbite_v1_consult_messages',
     JSON.stringify([
       {
         id: 'demo-q1',
         role: 'user',
-        content: '结合我今天和近7天数据，分析哪里需要改进？',
+        content: '结合我近10天的数据，看看蛋白质和微量营养素怎么样？',
         createdAt: Date.now() - 60000
       },
       {
         id: 'demo-a1',
         role: 'assistant',
         content:
-          '整体来看你近 7 天热量控制稳定，平均略低于目标，符合减脂节奏。\n\n需要注意的 3 点：\n1. 蛋白质日均约 105g，离目标 140g 还差一截，可以每天多加 1 份蛋白粉（30g）或 2 袋鸡胸肉。\n2. 膳食纤维偏低，晚餐的紫甘蓝 / 球包菜可以加到 200g。\n3. 鸡胸肉钠含量较高，搭配电解质时注意当天总钠别超过 2000mg。',
+          '这 10 天你记录得很规律：\n1. 蛋白质主要来自鸡胸肉、蛋白粉和水煮鸡蛋，基本贴近目标。\n2. 电解质和猕猴桃让钾和维生素 C 表现很好。\n3. 鸡胸肉本身含钠较高，偶尔单日钠会超过 2000mg，可以适当用鸡蛋或纯牛奶替换一袋鸡胸肉。',
         createdAt: Date.now() - 30000
       }
     ])

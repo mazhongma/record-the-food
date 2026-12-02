@@ -983,16 +983,16 @@ code {
   left: 50%;
   transform: translateX(-50%);
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  width: calc(100% - 24px);
-  max-width: 456px;
+  width: calc(100% - 20px);
+  max-width: 460px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: saturate(160%) blur(16px);
   border: 1px solid var(--line);
   border-radius: 24px;
   box-shadow: 0 10px 30px rgba(22, 25, 29, 0.1);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  padding: 6px;
+  grid-template-columns: repeat(6, 1fr);
+  padding: 5px;
   z-index: 30;
 }
 
@@ -1004,12 +1004,13 @@ code {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  font-size: 11px;
+  gap: 2px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 7px 0 6px;
-  border-radius: 18px;
+  padding: 6px 0 5px;
+  border-radius: 16px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .nav-item.active {
@@ -1367,4 +1368,298 @@ code {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+/* ---------- 统计圆盘图 ---------- */
+
+.seg-tabs-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.tag-over {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: #f6cecc;
+}
+
+.pie-stage {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  margin: 4px auto;
+}
+
+.pie-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pie-center {
+  position: absolute;
+  inset: 52px;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.pie-center-label {
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 105px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pie-center-val {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pie-center-val small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.pie-center-sub {
+  font-size: 11px;
+  color: var(--ink-2);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-food-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-top: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.stat-food-row:first-child {
+  border-top: none;
+}
+
+.stat-food-row.active {
+  background: var(--accent-soft);
+}
+
+/* ---------- 首页可点击的热量圆盘与营养素卡片 ---------- */
+
+.clickable-hero {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 10px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.clickable-hero:hover {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.clickable-hero:active {
+  transform: scale(0.99);
+}
+
+.ring-tap-hint {
+  font-size: 10.5px;
+  color: var(--accent-ink);
+  font-weight: 600;
+  margin-top: 3px;
+}
+
+.clickable-macro {
+  border: 1px solid transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.clickable-macro:hover {
+  border-color: var(--line-strong);
+  background: #f0f2ec;
+}
+
+.clickable-macro:active {
+  transform: scale(0.97);
+}
+
+.macro-arrow {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.clickable-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 10px;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.clickable-row:hover {
+  background: var(--surface-2);
+}
+
+/* ---------- AI 工作中转圈加载动画 ---------- */
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ai-working-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 紧凑单行日历条 & 独立「记一餐」卡片 ---------- */
+
+.compact-date-card {
+  padding: 7px 10px;
+  border-radius: 16px;
+}
+
+.compact-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.compact-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.compact-date-trigger {
+  flex: 1;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.compact-date-trigger:hover {
+  background: var(--surface-2);
+}
+
+.compact-date-text {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.quick-log-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  padding: 14px 16px;
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.quick-log-card:active {
+  transform: scale(0.985);
+}
+
+.quick-log-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.quick-log-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--accent-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quick-log-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.quick-log-sub {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.72);
+  margin-top: 3px;
+}
+
+.quick-log-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  flex-shrink: 0;
 }

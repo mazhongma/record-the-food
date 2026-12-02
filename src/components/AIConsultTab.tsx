@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Bot,
+  ClipboardCheck,
   Database,
   Loader2,
   Send,
@@ -67,7 +68,7 @@ export function AIConsultTab({
     [selectedDate, profile, dailyExercises, logs, allFoods]
   );
 
-  const handleSend = async (rawPrompt?: string) => {
+  const handleSend = async (rawPrompt?: string, forceAttachData = false) => {
     const text = (rawPrompt ?? question).trim();
     if (!text || loading) return;
 
@@ -87,7 +88,7 @@ export function AIConsultTab({
       const replyText = await askAIConsultant({
         history: messages,
         question: text,
-        includeUserData,
+        includeUserData: forceAttachData || includeUserData,
         contextSnapshot,
         settings: aiSettings
       });
@@ -103,6 +104,12 @@ export function AIConsultTab({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSummarizeToday = () => {
+    if (!includeUserData) setIncludeUserData(true);
+    const prompt = `请全面总结我今天（${selectedDate}）的摄食情况：1）评估热量、蛋白质、碳水、脂肪及纤维/钠/微营养素达标情况；2）点评今天已吃食物的搭配优缺点；3）结合我今天的运动情况和食物库现有食材，给出今天剩余时间或明天的具体改进建议（精确到食物与克数）。`;
+    void handleSend(prompt, true);
   };
 
   return (
@@ -173,6 +180,16 @@ export function AIConsultTab({
           </div>
         )}
 
+        <button
+          type="button"
+          className="btn btn-primary btn-block"
+          disabled={loading}
+          onClick={handleSummarizeToday}
+        >
+          {loading ? <Loader2 size={17} className="spin" /> : <ClipboardCheck size={17} />}
+          {loading ? 'AI 正在分析今日摄食...' : `一键总结今日（${selectedDate.slice(5)}）摄食并提建议`}
+        </button>
+
         <div className="chip-scroll">
           {QUICK_QUESTIONS.map((q) => (
             <button
@@ -210,9 +227,9 @@ export function AIConsultTab({
             {loading && (
               <div className="chat-bubble chat-ai">
                 <div className="chat-role">AI 营养顾问</div>
-                <div className="chat-text" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Loader2 size={15} />
-                  正在结合你的数据进行分析...
+                <div className="chat-text" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Loader2 size={16} className="spin" color="var(--accent)" />
+                  <span>正在结合你的饮食数据思考分析，请稍候...</span>
                 </div>
               </div>
             )}
@@ -243,7 +260,7 @@ export function AIConsultTab({
             aria-label="发送问题"
             onClick={() => handleSend()}
           >
-            <Send size={17} />
+            {loading ? <Loader2 size={17} className="spin" /> : <Send size={17} />}
           </button>
         </div>
 

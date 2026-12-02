@@ -5,6 +5,7 @@ import {
   Camera,
   LayoutDashboard,
   Leaf,
+  PieChart,
   TrendingUp,
   UserCog
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import { DashboardTab } from './components/DashboardTab';
 import { FoodLibraryTab } from './components/FoodLibraryTab';
 import { LogMealTab } from './components/LogMealTab';
 import { ProfileSettingsTab } from './components/ProfileSettingsTab';
+import { StatsTab } from './components/StatsTab';
 import { TrendsTab } from './components/TrendsTab';
 import { PRESET_FOODS } from './data/presetFoods';
 import { getCalorieStatusLevel, pickStatusMessage } from './data/statusMessages';
@@ -42,6 +44,7 @@ import type {
   DailyExercise,
   FoodItem,
   FoodLogEntry,
+  NutrientKey,
   NutrientMode,
   UserProfile
 } from './types/nutrition';
@@ -53,7 +56,7 @@ import {
 } from './utils/nutrition';
 import { buildYesterdayRecap, getMonthlyReminderInfo } from './utils/trends';
 
-type TabKey = 'dashboard' | 'log' | 'trends' | 'library' | 'settings' | 'consult';
+type TabKey = 'dashboard' | 'log' | 'stats' | 'trends' | 'library' | 'settings' | 'consult';
 
 const DEFAULT_EXERCISE: DailyExercise = {
   exercised: false,
@@ -64,7 +67,15 @@ const DEFAULT_EXERCISE: DailyExercise = {
 const REMINDER_DISMISS_KEY = 'fitbite_v1_dismissed_reminder_date';
 const YESTERDAY_DISMISS_KEY = 'fitbite_v1_dismissed_yesterday_date';
 
-const TAB_KEYS: TabKey[] = ['dashboard', 'log', 'trends', 'library', 'settings', 'consult'];
+const TAB_KEYS: TabKey[] = [
+  'dashboard',
+  'log',
+  'stats',
+  'trends',
+  'library',
+  'settings',
+  'consult'
+];
 
 function getInitialTab(): TabKey {
   const fromUrl = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
@@ -79,6 +90,11 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabKey>(getInitialTab);
   const [logSessionKey, setLogSessionKey] = useState(0);
+  const [statsNav, setStatsNav] = useState<{
+    nutrientKey: NutrientKey;
+    daysCount: 1 | 7 | 30;
+    seq: number;
+  }>({ nutrientKey: 'protein', daysCount: 7, seq: 0 });
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
@@ -145,6 +161,16 @@ export default function App() {
   const openLogTab = () => {
     setLogSessionKey((k) => k + 1);
     setActiveTab('log');
+  };
+
+  const handleInspectNutrient = (nutrientKey: NutrientKey) => {
+    setStatsNav((prev) => ({
+      nutrientKey,
+      daysCount: 1,
+      seq: prev.seq + 1
+    }));
+    setActiveTab('stats');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleUpdateProfile = (next: UserProfile) => {
@@ -357,6 +383,7 @@ export default function App() {
             reminderDismissed={dismissedReminderDate === todayDate}
             onDismissReminder={handleDismissReminder}
             onGoToTrends={() => setActiveTab('trends')}
+            onInspectNutrient={handleInspectNutrient}
             onDeleteLog={handleDeleteLog}
             onGoToLog={openLogTab}
           />
@@ -374,6 +401,19 @@ export default function App() {
             onSaveFoodItem={handleSaveFoodItem}
             onGoToSettings={() => setActiveTab('settings')}
             onGoToDashboard={() => setActiveTab('dashboard')}
+          />
+        )}
+
+        {activeTab === 'stats' && (
+          <StatsTab
+            selectedDate={selectedDate}
+            logs={logs}
+            dailyExercises={dailyExercises}
+            profile={profile}
+            allFoods={allFoods}
+            presetNutrientKey={statsNav.nutrientKey}
+            presetDaysCount={statsNav.daysCount}
+            presetSeq={statsNav.seq}
           />
         )}
 
@@ -440,15 +480,23 @@ export default function App() {
           className={`nav-item ${activeTab === 'log' ? 'active' : ''}`}
           onClick={openLogTab}
         >
-          <Camera size={20} />
+          <Camera size={19} />
           <span>记一餐</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'stats' ? 'active' : ''}`}
+          onClick={() => setActiveTab('stats')}
+        >
+          <PieChart size={19} />
+          <span>统计</span>
         </button>
         <button
           type="button"
           className={`nav-item ${activeTab === 'trends' ? 'active' : ''}`}
           onClick={() => setActiveTab('trends')}
         >
-          <TrendingUp size={20} />
+          <TrendingUp size={19} />
           <span>趋势</span>
         </button>
         <button

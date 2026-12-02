@@ -20,6 +20,7 @@ import type {
 } from '../types/nutrition';
 import { AI_PROVIDER_PRESETS } from '../services/aiVision';
 import { exportAllData, importAllData } from '../services/storage';
+import { exportTextFile } from '../utils/fileExport';
 import { ACTIVITY_OPTIONS, GOAL_OPTIONS } from '../utils/nutrition';
 import { NumericInput } from './NumericInput';
 
@@ -57,26 +58,29 @@ export function ProfileSettingsTab({
     });
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const json = exportAllData();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fitbite-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg('已导出本地备份文件');
+    const filename = `fitbite-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const res = await exportTextFile(filename, json, 'application/json;charset=utf-8');
+    if (res.method === 'manual') {
+      setPasteText(json);
+      setPasteBoxOpen(true);
+    }
+    setStatusMsg(res.message);
     setErrorMsg('');
   };
 
   const handleCopyBackup = async () => {
+    const json = exportAllData();
     try {
-      await navigator.clipboard.writeText(exportAllData());
+      await navigator.clipboard.writeText(json);
       setStatusMsg('已复制完整备份文本，可粘贴到手机备忘录保存');
       setErrorMsg('');
     } catch {
-      setErrorMsg('自动复制失败，请使用导出文件');
+      setPasteText(json);
+      setPasteBoxOpen(true);
+      setStatusMsg('已在下方展开完整备份文本，长按全选复制即可');
+      setErrorMsg('');
     }
   };
 
