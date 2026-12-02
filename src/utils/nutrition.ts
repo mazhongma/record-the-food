@@ -290,9 +290,13 @@ export function calculateDailyTargets(
 
 export function sortFoodsByLastUsed(
   foods: FoodItem[],
-  lastUsedMap: Record<string, number>
+  lastUsedMap: Record<string, number>,
+  customFirst = true
 ): FoodItem[] {
   return [...foods].sort((a, b) => {
+    if (customFirst && a.isCustom !== b.isCustom) {
+      return a.isCustom ? -1 : 1;
+    }
     const tA = lastUsedMap[a.id] ?? 0;
     const tB = lastUsedMap[b.id] ?? 0;
     if (tA !== tB) return tB - tA;

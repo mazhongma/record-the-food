@@ -10,6 +10,7 @@ import type { ConsultMessage } from './aiConsult';
 const KEYS = {
   profile: 'fitbite_v1_profile',
   customFoods: 'fitbite_v1_custom_foods',
+  presetOverrides: 'fitbite_v1_preset_overrides',
   hiddenPresets: 'fitbite_v1_hidden_presets',
   foodLastUsed: 'fitbite_v1_food_last_used',
   dailyExercises: 'fitbite_v1_daily_exercises',
@@ -70,6 +71,14 @@ export function saveCustomFoods(foods: FoodItem[]): boolean {
   return writeJson(KEYS.customFoods, foods);
 }
 
+export function loadPresetOverrides(): Record<string, FoodItem> {
+  return readJson<Record<string, FoodItem>>(KEYS.presetOverrides, {});
+}
+
+export function savePresetOverrides(overrides: Record<string, FoodItem>): boolean {
+  return writeJson(KEYS.presetOverrides, overrides);
+}
+
 export function loadHiddenPresets(): string[] {
   return readJson<string[]>(KEYS.hiddenPresets, []);
 }
@@ -123,6 +132,7 @@ export interface BackupPayload {
   exportedAt: string;
   profile: UserProfile;
   customFoods: FoodItem[];
+  presetOverrides?: Record<string, FoodItem>;
   hiddenPresets?: string[];
   foodLastUsed?: Record<string, number>;
   dailyExercises?: Record<string, DailyExercise>;
@@ -135,6 +145,7 @@ export function exportAllData(): string {
     exportedAt: new Date().toISOString(),
     profile: loadProfile(),
     customFoods: loadCustomFoods(),
+    presetOverrides: loadPresetOverrides(),
     hiddenPresets: loadHiddenPresets(),
     foodLastUsed: loadFoodLastUsed(),
     dailyExercises: loadDailyExercises(),
@@ -157,6 +168,9 @@ export function importAllData(jsonStr: string): BackupPayload {
   saveProfile({ ...DEFAULT_PROFILE, ...parsed.profile });
   saveCustomFoods(parsed.customFoods);
   saveLogs(parsed.logs);
+  if (parsed.presetOverrides && typeof parsed.presetOverrides === 'object') {
+    savePresetOverrides(parsed.presetOverrides);
+  }
   if (Array.isArray(parsed.hiddenPresets)) {
     saveHiddenPresets(parsed.hiddenPresets);
   }

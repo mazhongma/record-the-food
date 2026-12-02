@@ -133,6 +133,88 @@ export function buildDailySeries(
   return points;
 }
 
+export interface YesterdayRecap {
+  date: string;
+  hasData: boolean;
+  calories: number;
+  targetCalories: number;
+  caloriePct: number;
+  protein: number;
+  targetProtein: number;
+  exerciseMinutes: number;
+  exerciseBurn: number;
+  headline: string;
+  detail: string;
+}
+
+export function buildYesterdayRecap(
+  todayDate: string,
+  logs: FoodLogEntry[],
+  dailyExercises: Record<string, DailyExercise>,
+  profile: UserProfile
+): YesterdayRecap {
+  const yesterday = shiftDateStr(todayDate, -1);
+  const yLogs = logs.filter((l) => l.date === yesterday);
+  const yExercise = dailyExercises[yesterday];
+  const yTargets = calculateDailyTargets(profile, yExercise);
+  const yTotal = sumNutrients(yLogs.map((l) => l.nutrients));
+
+  const calories = Math.round(yTotal.calories);
+  const targetCalories = yTargets.nutrients.calories;
+  const caloriePct = targetCalories > 0 ? Math.round((calories / targetCalories) * 100) : 0;
+  const protein = yTotal.protein;
+  const targetProtein = yTargets.nutrients.protein;
+  const exerciseMinutes = yExercise?.exercised ? yExercise.durationMinutes : 0;
+  const exerciseBurn = yTargets.exerciseBurn;
+
+  if (yLogs.length === 0 && exerciseMinutes === 0) {
+    return {
+      date: yesterday,
+      hasData: false,
+      calories: 0,
+      targetCalories,
+      caloriePct: 0,
+      protein: 0,
+      targetProtein,
+      exerciseMinutes: 0,
+      exerciseBurn: 0,
+      headline: `昨日（${yesterday.slice(5)}）暂无饮食与运动记录`,
+      detail: '新的一天开始啦，记得按餐记录，趋势图会越来越准。'
+    };
+  }
+
+  const diff = calories - targetCalories;
+  let calComment = '';
+  if (diff > 100) {
+    calComment = `热量超出目标 ${diff} kcal`;
+  } else if (caloriePct < 65) {
+    calComment = `热量偏低（仅达目标 ${caloriePct}%）`;
+  } else {
+    calComment = `热量控制不错（达成 ${caloriePct}%）`;
+  }
+
+  const proteinComment =
+    protein >= targetProtein * 0.9
+      ? `蛋白质达标（${protein}g）`
+      : `蛋白质偏少（${protein} / ${targetProtein}g）`;
+
+  const exComment = exerciseMinutes > 0 ? `，运动 ${exerciseMinutes} 分钟消耗 ${exerciseBurn} kcal` : '';
+
+  return {
+    date: yesterday,
+    hasData: true,
+    calories,
+    targetCalories,
+    caloriePct,
+    protein,
+    targetProtein,
+    exerciseMinutes,
+    exerciseBurn,
+    headline: `昨日（${yesterday.slice(5)}）回顾：${calories} / ${targetCalories} kcal`,
+    detail: `${calComment}，${proteinComment}${exComment}。`
+  };
+}
+
 export function buildMonthStats(
   monthStr: string,
   logs: FoodLogEntry[],

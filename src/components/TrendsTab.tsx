@@ -37,11 +37,11 @@ interface TrendsTabProps {
 type ChartMetric = 'calories' | 'protein' | 'carbs' | 'fat' | 'exerciseBurn';
 
 const METRIC_OPTIONS: { value: ChartMetric; label: string; unit: string; color: string }[] = [
-  { value: 'calories', label: '热量摄入 vs 消耗', unit: 'kcal', color: '#10b981' },
-  { value: 'protein', label: '蛋白质', unit: 'g', color: '#3b82f6' },
-  { value: 'carbs', label: '碳水', unit: 'g', color: '#f59e0b' },
-  { value: 'fat', label: '脂肪', unit: 'g', color: '#ef4444' },
-  { value: 'exerciseBurn', label: '运动消耗', unit: 'kcal', color: '#8b5cf6' }
+  { value: 'calories', label: '热量摄入 vs 消耗', unit: 'kcal', color: '#1f8f5f' },
+  { value: 'protein', label: '蛋白质', unit: 'g', color: '#5876f2' },
+  { value: 'carbs', label: '碳水', unit: 'g', color: '#e9a23b' },
+  { value: 'fat', label: '脂肪', unit: 'g', color: '#ec6a58' },
+  { value: 'exerciseBurn', label: '运动消耗', unit: 'kcal', color: '#9278e6' }
 ];
 
 export function TrendsTab({
@@ -203,7 +203,7 @@ export function TrendsTab({
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
-            <TrendingUp size={17} color="#10b981" />
+            <TrendingUp size={17} color="#1f8f5f" />
             趋势曲线图
           </h2>
           <span className="muted-text">截止 {selectedDate}</span>
@@ -246,7 +246,7 @@ export function TrendsTab({
           </span>
           {metric === 'calories' && (
             <span>
-              <span className="legend-dot" style={{ background: '#64748b' }} />
+              <span className="legend-dot" style={{ background: '#9aa0a8' }} />
               每日总消耗 TDEE (kcal)
             </span>
           )}
@@ -283,7 +283,7 @@ export function TrendsTab({
             {secondaryPoints.length > 0 && (
               <polyline
                 fill="none"
-                stroke="#64748b"
+                stroke="#9aa0a8"
                 strokeWidth="2"
                 strokeDasharray="5 4"
                 points={toPolylineStr(secondaryPoints)}
@@ -344,7 +344,7 @@ export function TrendsTab({
         {activePoint && (
           <div
             style={{
-              background: '#f8faf9',
+              background: '#f6f7f3',
               borderRadius: 12,
               padding: '9px 12px',
               fontSize: 12,
@@ -394,7 +394,7 @@ export function TrendsTab({
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
-            <FileText size={17} color="#7c3aed" />
+            <FileText size={17} color="#16191d" />
             AI 月度总结导出（Markdown）
           </h2>
           <span className="tag">每月首尾日提醒</span>

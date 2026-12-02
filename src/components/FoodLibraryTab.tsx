@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, Edit3, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { Edit3, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type {
   FoodCategory,
   FoodItem,
@@ -16,12 +16,13 @@ import {
   scaleNutrients
 } from '../utils/nutrition';
 import { formatLastUsed } from './LogMealTab';
+import { NumericInput } from './NumericInput';
 
 interface FoodLibraryTabProps {
   allFoods: FoodItem[];
   foodLastUsed: Record<string, number>;
   hiddenPresetCount: number;
-  onSaveCustomFood: (item: FoodItem) => void;
+  onSaveFoodItem: (item: FoodItem) => void;
   onDeleteFood: (item: FoodItem) => void;
   onRestoreHiddenPresets: () => void;
 }
@@ -41,16 +42,17 @@ export function FoodLibraryTab({
   allFoods,
   foodLastUsed,
   hiddenPresetCount,
-  onSaveCustomFood,
+  onSaveFoodItem,
   onDeleteFood,
   onRestoreHiddenPresets
 }: FoodLibraryTabProps) {
   const [searchText, setSearchText] = useState('');
   const [onlyCustom, setOnlyCustom] = useState(false);
 
-  // 编辑器弹窗状态
+  // 编辑器状态（内置与自定义统一直接编辑）
   const [editingOpen, setEditingOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingIsCustom, setEditingIsCustom] = useState(true);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<FoodCategory>('家常菜');
   const [servingLabel, setServingLabel] = useState('份');
@@ -70,8 +72,16 @@ export function FoodLibraryTab({
     });
   }, [allFoods, searchText, onlyCustom]);
 
+  // 实时计算当前 1 份（按当前每份克数）的营养素预览
+  const livePerServingPreview = useMemo(() => {
+    const safeGrams = gramsPerServing > 0 ? gramsPerServing : 100;
+    if (inputBasis === 'serving') return formNutrients;
+    return scaleNutrients(formNutrients, safeGrams);
+  }, [formNutrients, gramsPerServing, inputBasis]);
+
   const openCreateModal = () => {
     setEditingId(null);
+    setEditingIsCustom(true);
     setName('');
     setCategory('家常菜');
     setServingLabel('份');
@@ -84,9 +94,10 @@ export function FoodLibraryTab({
     setEditingOpen(true);
   };
 
-  const openEditOrCloneModal = (item: FoodItem, asNewClone: boolean) => {
-    setEditingId(asNewClone ? null : item.id);
-    setName(asNewClone ? `${item.name}（自定义）` : item.name);
+  const openEditModal = (item: FoodItem) => {
+    setEditingId(item.id);
+    setEditingIsCustom(item.isCustom);
+    setName(item.name);
     setCategory(item.category);
     setServingLabel(item.servingLabel);
     setGramsPerServing(item.gramsPerServing);
@@ -109,8 +120,18 @@ export function FoodLibraryTab({
     setInputBasis(nextBasis);
   };
 
-  const updateNutrientField = (key: NutrientKey, rawVal: string) => {
-    const num = Math.max(0, Number(rawVal) || 0);
+  // 修改每份克数时：如果当前在「按每1份填写」视图且编辑已有食物，按原密度等比例同步缩放营养素
+  const handleGramsPerServingChange = (nextVal: number | undefined) => {
+    const nextGrams = Math.max(0, nextVal ?? 0);
+    if (inputBasis === 'serving' && editingId && gramsPerServing > 0 && nextGrams > 0) {
+      const base100g = convertPerServingToPer100g(formNutrients, gramsPerServing);
+      setFormNutrients(scaleNutrients(base100g, nextGrams));
+    }
+    setGramsPerServing(nextGrams);
+  };
+
+  const updateNutrientField = (key: NutrientKey, val: number | undefined) => {
+    const num = Math.max(0, val ?? 0);
     setFormNutrients((prev) => ({ ...prev, [key]: num }));
   };
 
@@ -120,7 +141,7 @@ export function FoodLibraryTab({
       return;
     }
     if (!servingLabel.trim()) {
-      setFormError('请输入单位名称（如 个、勺、份）');
+      setFormError('请输入单位名称（如 个、勺、片、份）');
       return;
     }
     if (gramsPerServing <= 0) {
@@ -133,18 +154,18 @@ export function FoodLibraryTab({
         ? createEmptyNutrients(formNutrients)
         : convertPerServingToPer100g(formNutrients, gramsPerServing);
 
-    const newItem: FoodItem = {
+    const savedItem: FoodItem = {
       id: editingId || `custom-${Date.now()}`,
       name: name.trim(),
       category,
-      isCustom: true,
+      isCustom: editingId ? editingIsCustom : true,
       servingLabel: servingLabel.trim(),
       gramsPerServing: Math.round(gramsPerServing * 10) / 10,
       per100g,
       note: note.trim() || undefined
     };
 
-    onSaveCustomFood(newItem);
+    onSaveFoodItem(savedItem);
     setEditingOpen(false);
   };
 
@@ -162,13 +183,13 @@ export function FoodLibraryTab({
           </button>
         </div>
         <div className="muted-text">
-          按上次使用时间自动排在前面；内置食物也支持删除或复制改写。
+          自定义食物优先置顶；所有食物均可直接编辑每份克数（按同比例自动重算营养素）或修改详细营养成分。
         </div>
 
         <div style={{ position: 'relative' }}>
           <Search
             size={16}
-            color="#9ca3af"
+            color="#a7acb3"
             style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
           />
           <input
@@ -209,9 +230,9 @@ export function FoodLibraryTab({
       </section>
 
       {editingOpen && (
-        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 11, border: '1.5px solid var(--primary)' }}>
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 11, border: '1.5px solid var(--accent)' }}>
           <div className="card-header" style={{ marginBottom: 0 }}>
-            <h3 className="card-title">{editingId ? '编辑自定义食物' : '新建自定义食物对象'}</h3>
+            <h3 className="card-title">{editingId ? '编辑食物预设' : '新建自定义食物对象'}</h3>
             <button
               type="button"
               className="icon-btn"
@@ -255,22 +276,30 @@ export function FoodLibraryTab({
               <label className="field-label">常用数量单位</label>
               <input
                 className="input"
-                placeholder="个 / 勺 / 盒 / 份"
+                placeholder="个 / 勺 / 片 / 盒 / 份"
                 value={servingLabel}
                 onChange={(e) => setServingLabel(e.target.value)}
               />
             </div>
             <div className="field">
               <label className="field-label">1 {servingLabel || '份'} 等于多少克 (g)</label>
-              <input
-                type="number"
-                step="0.5"
+              <NumericInput
                 min={0.5}
-                className="input"
+                emptyFallback={100}
                 value={gramsPerServing}
-                onChange={(e) => setGramsPerServing(Math.max(0.5, Number(e.target.value) || 0))}
+                onValueChange={handleGramsPerServingChange}
               />
             </div>
+          </div>
+
+          <div className="alert alert-info" style={{ fontSize: 12.5 }}>
+            <strong>
+              当前 1 {servingLabel || '份'}（{gramsPerServing}g）同比例营养：
+            </strong>
+            {formatNutrientValue('calories', livePerServingPreview.calories)} kcal · 蛋{' '}
+            {formatNutrientValue('protein', livePerServingPreview.protein)}g · 碳{' '}
+            {formatNutrientValue('carbs', livePerServingPreview.carbs)}g · 脂{' '}
+            {formatNutrientValue('fat', livePerServingPreview.fat)}g
           </div>
 
           <div className="seg-tabs">
@@ -279,14 +308,14 @@ export function FoodLibraryTab({
               className={`seg-btn ${inputBasis === '100g' ? 'active' : ''}`}
               onClick={() => handleBasisSwitch('100g')}
             >
-              按每 100 克填写营养
+              按每 100 克编辑营养
             </button>
             <button
               type="button"
               className={`seg-btn ${inputBasis === 'serving' ? 'active' : ''}`}
               onClick={() => handleBasisSwitch('serving')}
             >
-              按每 1 {servingLabel || '份'}（{gramsPerServing}g）填写
+              按每 1 {servingLabel || '份'}（{gramsPerServing}g）编辑
             </button>
           </div>
 
@@ -298,13 +327,11 @@ export function FoodLibraryTab({
                   <label className="field-label">
                     {meta.label.replace('（建议上限）', '')}（{meta.unit}）
                   </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    className="input"
+                  <NumericInput
+                    min={0}
+                    emptyFallback={0}
                     value={formNutrients[key]}
-                    onChange={(e) => updateNutrientField(key, e.target.value)}
+                    onValueChange={(v) => updateNutrientField(key, v)}
                   />
                 </div>
               );
@@ -329,7 +356,7 @@ export function FoodLibraryTab({
               className="btn btn-outline btn-sm"
               onClick={() => setShowMicros((s) => !s)}
             >
-              {showMicros ? '收起维生素与矿物质' : '填写维生素/矿物质（可选）'}
+              {showMicros ? '收起维生素与矿物质' : '编辑维生素/矿物质（可选）'}
             </button>
           </div>
 
@@ -342,13 +369,11 @@ export function FoodLibraryTab({
                     <label className="field-label">
                       {meta.label}({meta.unit})
                     </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      className="input"
+                    <NumericInput
+                      min={0}
+                      emptyFallback={0}
                       value={formNutrients[key]}
-                      onChange={(e) => updateNutrientField(key, e.target.value)}
+                      onValueChange={(v) => updateNutrientField(key, v)}
                     />
                   </div>
                 );
@@ -367,7 +392,7 @@ export function FoodLibraryTab({
           </div>
 
           <button type="button" className="btn btn-primary btn-block" onClick={handleSubmit}>
-            保存食物对象
+            保存修改
           </button>
         </section>
       )}
@@ -409,25 +434,15 @@ export function FoodLibraryTab({
                 </div>
 
                 <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                  {food.isCustom ? (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="编辑"
-                      onClick={() => openEditOrCloneModal(food, false)}
-                    >
-                      <Edit3 size={15} />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="复制改写为自定义"
-                      onClick={() => openEditOrCloneModal(food, true)}
-                    >
-                      <Copy size={15} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="编辑"
+                    aria-label={`编辑${food.name}`}
+                    onClick={() => openEditModal(food)}
+                  >
+                    <Edit3 size={15} />
+                  </button>
                   <button
                     type="button"
                     className="icon-btn"
@@ -435,7 +450,7 @@ export function FoodLibraryTab({
                     aria-label={`删除${food.name}`}
                     onClick={() => onDeleteFood(food)}
                   >
-                    <Trash2 size={15} color="#dc2626" />
+                    <Trash2 size={15} color="#d6453d" />
                   </button>
                 </div>
               </div>

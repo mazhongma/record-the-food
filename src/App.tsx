@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   BookOpen,
   Bot,
   Camera,
   LayoutDashboard,
+  Leaf,
   TrendingUp,
   UserCog
 } from 'lucide-react';
@@ -15,6 +15,7 @@ import { LogMealTab } from './components/LogMealTab';
 import { ProfileSettingsTab } from './components/ProfileSettingsTab';
 import { TrendsTab } from './components/TrendsTab';
 import { PRESET_FOODS } from './data/presetFoods';
+import { getCalorieStatusLevel, pickStatusMessage } from './data/statusMessages';
 import type { ConsultMessage } from './services/aiConsult';
 import {
   loadAISettings,
@@ -24,6 +25,7 @@ import {
   loadFoodLastUsed,
   loadHiddenPresets,
   loadLogs,
+  loadPresetOverrides,
   loadProfile,
   saveAISettings,
   saveConsultMessages,
@@ -32,6 +34,7 @@ import {
   saveFoodLastUsed,
   saveHiddenPresets,
   saveLogs,
+  savePresetOverrides,
   saveProfile
 } from './services/storage';
 import type {
@@ -45,9 +48,10 @@ import type {
 import {
   calculateDailyTargets,
   getTodayDateStr,
-  sortFoodsByLastUsed
+  sortFoodsByLastUsed,
+  sumNutrients
 } from './utils/nutrition';
-import { getMonthlyReminderInfo } from './utils/trends';
+import { buildYesterdayRecap, getMonthlyReminderInfo } from './utils/trends';
 
 type TabKey = 'dashboard' | 'log' | 'trends' | 'library' | 'settings' | 'consult';
 
@@ -58,13 +62,28 @@ const DEFAULT_EXERCISE: DailyExercise = {
 };
 
 const REMINDER_DISMISS_KEY = 'fitbite_v1_dismissed_reminder_date';
+const YESTERDAY_DISMISS_KEY = 'fitbite_v1_dismissed_yesterday_date';
+
+const TAB_KEYS: TabKey[] = ['dashboard', 'log', 'trends', 'library', 'settings', 'consult'];
+
+function getInitialTab(): TabKey {
+  const fromUrl = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
+  return fromUrl && TAB_KEYS.includes(fromUrl) ? fromUrl : 'dashboard';
+}
 
 export default function App() {
   const todayDate = getTodayDateStr();
-  const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashFading, setSplashFading] = useState(false);
+  const [sessionSeed] = useState(() => Math.floor(Math.random() * 10000));
+
+  const [activeTab, setActiveTab] = useState<TabKey>(getInitialTab);
+  const [logSessionKey, setLogSessionKey] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
+  const [presetOverrides, setPresetOverrides] =
+    useState<Record<string, FoodItem>>(loadPresetOverrides);
   const [hiddenPresets, setHiddenPresets] = useState<string[]>(loadHiddenPresets);
   const [foodLastUsed, setFoodLastUsed] = useState<Record<string, number>>(loadFoodLastUsed);
   const [dailyExercises, setDailyExercises] =
@@ -75,19 +94,58 @@ export default function App() {
   const [dismissedReminderDate, setDismissedReminderDate] = useState<string>(
     () => localStorage.getItem(REMINDER_DISMISS_KEY) || ''
   );
+  const [dismissedYesterdayDate, setDismissedYesterdayDate] = useState<string>(
+    () => localStorage.getItem(YESTERDAY_DISMISS_KEY) || ''
+  );
+
+  // 开启 App 轻量欢迎动画（点击可立即跳过）
+  useEffect(() => {
+    const t1 = window.setTimeout(() => setSplashFading(true), 820);
+    const t2 = window.setTimeout(() => setShowSplash(false), 1180);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, []);
 
   const todayExercise = dailyExercises[selectedDate] ?? DEFAULT_EXERCISE;
   const monthlyReminder = useMemo(() => getMonthlyReminderInfo(todayDate), [todayDate]);
+  const yesterdayRecap = useMemo(
+    () => buildYesterdayRecap(todayDate, logs, dailyExercises, profile),
+    [todayDate, logs, dailyExercises, profile]
+  );
 
   const targets = useMemo(
     () => calculateDailyTargets(profile, todayExercise),
     [profile, todayExercise]
   );
 
+  const selectedDayTotalCalories = useMemo(() => {
+    const dayLogs = logs.filter((item) => item.date === selectedDate);
+    return sumNutrients(dayLogs.map((item) => item.nutrients)).calories;
+  }, [logs, selectedDate]);
+
+  const calorieStatus = useMemo(
+    () => getCalorieStatusLevel(selectedDayTotalCalories, targets.nutrients.calories),
+    [selectedDayTotalCalories, targets.nutrients.calories]
+  );
+
+  const statusBanner = useMemo(
+    () => pickStatusMessage(calorieStatus, sessionSeed),
+    [calorieStatus, sessionSeed]
+  );
+
   const allFoods = useMemo(() => {
-    const visiblePresets = PRESET_FOODS.filter((item) => !hiddenPresets.includes(item.id));
-    return sortFoodsByLastUsed([...customFoods, ...visiblePresets], foodLastUsed);
-  }, [customFoods, hiddenPresets, foodLastUsed]);
+    const visiblePresets = PRESET_FOODS.filter((item) => !hiddenPresets.includes(item.id)).map(
+      (item) => (presetOverrides[item.id] ? { ...presetOverrides[item.id], isCustom: false } : item)
+    );
+    return sortFoodsByLastUsed([...customFoods, ...visiblePresets], foodLastUsed, true);
+  }, [customFoods, presetOverrides, hiddenPresets, foodLastUsed]);
+
+  const openLogTab = () => {
+    setLogSessionKey((k) => k + 1);
+    setActiveTab('log');
+  };
 
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
@@ -153,13 +211,25 @@ export default function App() {
     });
   };
 
-  const handleSaveCustomFood = (item: FoodItem) => {
-    setCustomFoods((prev) => {
-      const exists = prev.some((f) => f.id === item.id);
-      const next = exists ? prev.map((f) => (f.id === item.id ? item : f)) : [item, ...prev];
-      saveCustomFoods(next);
-      return next;
-    });
+  const handleSaveFoodItem = (item: FoodItem) => {
+    const isPresetId = PRESET_FOODS.some((p) => p.id === item.id);
+    if (isPresetId) {
+      setPresetOverrides((prev) => {
+        const next = { ...prev, [item.id]: { ...item, isCustom: false } };
+        savePresetOverrides(next);
+        return next;
+      });
+    } else {
+      setCustomFoods((prev) => {
+        const exists = prev.some((f) => f.id === item.id);
+        const cleanItem = { ...item, isCustom: true };
+        const next = exists
+          ? prev.map((f) => (f.id === item.id ? cleanItem : f))
+          : [cleanItem, ...prev];
+        saveCustomFoods(next);
+        return next;
+      });
+    }
     markFoodUsed(item.id);
   };
 
@@ -194,9 +264,19 @@ export default function App() {
     }
   };
 
+  const handleDismissYesterday = () => {
+    setDismissedYesterdayDate(todayDate);
+    try {
+      localStorage.setItem(YESTERDAY_DISMISS_KEY, todayDate);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleDataImported = () => {
     setProfile(loadProfile());
     setCustomFoods(loadCustomFoods());
+    setPresetOverrides(loadPresetOverrides());
     setHiddenPresets(loadHiddenPresets());
     setFoodLastUsed(loadFoodLastUsed());
     setDailyExercises(loadDailyExercises());
@@ -204,11 +284,27 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-status={calorieStatus}>
+      {showSplash && (
+        <div
+          className={`splash-screen ${splashFading ? 'fading' : ''}`}
+          onClick={() => setShowSplash(false)}
+          role="presentation"
+        >
+          <div className="splash-card">
+            <div className="splash-logo">
+              <Leaf size={30} />
+            </div>
+            <div className="splash-title">轻食算记</div>
+            <div className="splash-sub">轻记三餐 · 科学控卡</div>
+          </div>
+        </div>
+      )}
+
       <header className="top-header">
         <h1 className="brand-title">
           <span className="brand-badge">
-            <Activity size={17} />
+            <Leaf size={16} />
           </span>
           轻食算记
         </h1>
@@ -251,25 +347,31 @@ export default function App() {
             onUpdateExercise={handleUpdateExercise}
             logs={logs}
             targets={targets}
+            calorieStatus={calorieStatus}
+            statusBanner={statusBanner}
             nutrientMode={profile.nutrientMode}
+            yesterdayRecap={yesterdayRecap}
+            yesterdayDismissed={dismissedYesterdayDate === todayDate}
+            onDismissYesterday={handleDismissYesterday}
             monthlyReminder={monthlyReminder}
             reminderDismissed={dismissedReminderDate === todayDate}
             onDismissReminder={handleDismissReminder}
             onGoToTrends={() => setActiveTab('trends')}
             onDeleteLog={handleDeleteLog}
-            onGoToLog={() => setActiveTab('log')}
+            onGoToLog={openLogTab}
           />
         )}
 
         {activeTab === 'log' && (
           <LogMealTab
+            key={logSessionKey}
             selectedDate={selectedDate}
             allFoods={allFoods}
             foodLastUsed={foodLastUsed}
             nutrientMode={profile.nutrientMode}
             aiSettings={aiSettings}
             onAddLogs={handleAddLogs}
-            onSaveAsCustomFood={handleSaveCustomFood}
+            onSaveFoodItem={handleSaveFoodItem}
             onGoToSettings={() => setActiveTab('settings')}
             onGoToDashboard={() => setActiveTab('dashboard')}
           />
@@ -306,7 +408,7 @@ export default function App() {
             allFoods={allFoods}
             foodLastUsed={foodLastUsed}
             hiddenPresetCount={hiddenPresets.length}
-            onSaveCustomFood={handleSaveCustomFood}
+            onSaveFoodItem={handleSaveFoodItem}
             onDeleteFood={handleDeleteFood}
             onRestoreHiddenPresets={handleRestoreHiddenPresets}
           />
@@ -336,7 +438,7 @@ export default function App() {
         <button
           type="button"
           className={`nav-item ${activeTab === 'log' ? 'active' : ''}`}
-          onClick={() => setActiveTab('log')}
+          onClick={openLogTab}
         >
           <Camera size={20} />
           <span>记一餐</span>

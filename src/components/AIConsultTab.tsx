@@ -110,7 +110,7 @@ export function AIConsultTab({
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
-            <Bot size={17} color="#7c3aed" />
+            <Bot size={17} color="#16191d" />
             AI 营养问诊
           </h2>
           {messages.length > 0 && (
@@ -139,15 +139,15 @@ export function AIConsultTab({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            background: '#f5f3ff',
-            border: '1px solid #ddd6fe',
+            background: '#f6f7f3',
+            border: '1px solid #e8eae4',
             borderRadius: 11,
             padding: '8px 10px',
             fontSize: 12,
             cursor: 'pointer'
           }}
         >
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#5b21b6', fontWeight: 600 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#16191d', fontWeight: 600 }}>
             <Database size={14} />
             附带我的数据（{selectedDate} {contextSnapshot.todayIntake.entryCount}条 · 近7天 ·{' '}
             {allFoods.length}种食材）

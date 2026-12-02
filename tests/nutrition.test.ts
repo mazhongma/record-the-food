@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { PRESET_FOODS } from '../src/data/presetFoods.ts';
+import {
+  GREEN_ENCOURAGEMENTS,
+  getCalorieStatusLevel,
+  pickStatusMessage
+} from '../src/data/statusMessages.ts';
 import { buildConsultContext } from '../src/services/aiConsult.ts';
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
 import {
@@ -15,6 +20,7 @@ import {
 import {
   buildDailySeries,
   buildMonthStats,
+  buildYesterdayRecap,
   getMonthlyReminderInfo
 } from '../src/utils/trends.ts';
 
@@ -190,5 +196,45 @@ assert.equal(consultCtx.todayIntake.entryCount, 1);
 assert.equal(consultCtx.todayIntake.meals[0].foodName, '鸡胸肉');
 assert.equal(consultCtx.last7Days.length, 7);
 assert.equal(consultCtx.availableFoods.length, 13);
+
+// 9. 验证三段状态色阈值（<=70% 绿 / >70% 黄 / >100% 红）及 30 条随机鼓励语
+assert.equal(GREEN_ENCOURAGEMENTS.length, 30);
+assert.equal(getCalorieStatusLevel(1400, 2000), 'green');
+assert.equal(getCalorieStatusLevel(1401, 2000), 'yellow');
+assert.equal(getCalorieStatusLevel(2000, 2000), 'yellow');
+assert.equal(getCalorieStatusLevel(2001, 2000), 'red');
+assert.ok(pickStatusMessage('green', 17).text.length > 0);
+assert.ok(pickStatusMessage('yellow', 3).text.length > 0);
+assert.ok(pickStatusMessage('red', 2).text.length > 0);
+
+// 10. 验证「自定义优先置顶 + 同组按上次使用排序」
+const customItem = {
+  ...PRESET_FOODS[0],
+  id: 'custom-top-1',
+  name: '我的自制沙拉',
+  isCustom: true
+};
+const sortedWithCustom = sortFoodsByLastUsed(
+  [...PRESET_FOODS, customItem],
+  { 'preset-tomato': 999999, 'custom-top-1': 100 },
+  true
+);
+assert.equal(sortedWithCustom[0].id, 'custom-top-1');
+assert.equal(sortedWithCustom[1].id, 'preset-tomato');
+
+// 11. 验证修改内置预设每份克数（如全麦面包 40g -> 50g）按原密度同比例重算营养素
+const toast = PRESET_FOODS.find((f) => f.id === 'preset-bcpark-toast')!;
+const toast40 = scaleNutrients(toast.per100g, 40);
+const toast50 = scaleNutrients(toast.per100g, 50);
+assert.equal(toast40.calories, 115);
+assert.equal(toast50.calories, 144);
+assert.equal(toast50.protein, 5.9);
+
+// 12. 验证昨日回顾计算
+const yRecap = buildYesterdayRecap('2026-12-02', sampleLogs, {}, baseProfile);
+assert.equal(yRecap.hasData, true);
+assert.equal(yRecap.calories, 182);
+const yEmpty = buildYesterdayRecap('2026-12-05', sampleLogs, {}, baseProfile);
+assert.equal(yEmpty.hasData, false);
 
 console.log('All nutrition algorithm tests passed!');

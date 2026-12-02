@@ -3,11 +3,16 @@ import {
   BookmarkPlus,
   Camera,
   Check,
+  Coffee,
   ImagePlus,
   Loader2,
+  Moon,
   Scale,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Sun,
+  Sunrise,
   Utensils
 } from 'lucide-react';
 import type {
@@ -29,6 +34,7 @@ import {
   getVisibleNutrientKeys,
   scaleNutrients
 } from '../utils/nutrition';
+import { NumericInput } from './NumericInput';
 
 interface LogMealTabProps {
   selectedDate: string;
@@ -37,7 +43,7 @@ interface LogMealTabProps {
   nutrientMode: NutrientMode;
   aiSettings: AISettings;
   onAddLogs: (entries: FoodLogEntry[]) => void;
-  onSaveAsCustomFood: (item: FoodItem) => void;
+  onSaveFoodItem: (item: FoodItem) => void;
   onGoToSettings: () => void;
   onGoToDashboard: () => void;
 }
@@ -66,6 +72,13 @@ const CATEGORIES: ('全部' | '我的自定义' | FoodCategory)[] = [
   '其他'
 ];
 
+const MEAL_CARDS: { value: MealType; label: string; hint: string; icon: typeof Sun }[] = [
+  { value: 'breakfast', label: '早餐', hint: '开启活力的一餐', icon: Sunrise },
+  { value: 'lunch', label: '午餐', hint: '补充主食与蛋白质', icon: Sun },
+  { value: 'dinner', label: '晚餐', hint: '控卡收尾、轻负担', icon: Moon },
+  { value: 'snack', label: '加餐', hint: '练前练后或小零食', icon: Coffee }
+];
+
 export function formatLastUsed(ts?: number): string {
   if (!ts) return '';
   const dt = new Date(ts);
@@ -83,12 +96,14 @@ export function LogMealTab({
   nutrientMode,
   aiSettings,
   onAddLogs,
-  onSaveAsCustomFood,
+  onSaveFoodItem,
   onGoToSettings,
   onGoToDashboard
 }: LogMealTabProps) {
-  const [subMode, setSubMode] = useState<'ai' | 'library'>('library');
+  // 每次进入「记一餐」先弹出大卡片让用户明确选择餐别
+  const [mealChosen, setMealChosen] = useState(false);
   const [mealType, setMealType] = useState<MealType>('lunch');
+  const [subMode, setSubMode] = useState<'ai' | 'library'>('library');
 
   // AI 识图状态
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -110,6 +125,10 @@ export function LogMealTab({
   const [inputMode, setInputMode] = useState<LogInputMode>('servings');
   const [servingsValue, setServingsValue] = useState<number>(1);
   const [gramsValue, setGramsValue] = useState<number>(allFoods[0]?.gramsPerServing ?? 100);
+  const [editingServingPreset, setEditingServingPreset] = useState(false);
+  const [draftServingGrams, setDraftServingGrams] = useState<number>(
+    allFoods[0]?.gramsPerServing ?? 100
+  );
 
   const selectedFood = useMemo(
     () => allFoods.find((f) => f.id === selectedFoodId) ?? allFoods[0] ?? null,
@@ -121,6 +140,8 @@ export function LogMealTab({
       setSelectedFoodId(selectedFood.id);
       setServingsValue(1);
       setGramsValue(selectedFood.gramsPerServing);
+      setDraftServingGrams(selectedFood.gramsPerServing);
+      setEditingServingPreset(false);
     }
   }, [selectedFood, selectedFoodId]);
 
@@ -207,7 +228,7 @@ export function LogMealTab({
     if (item.savedFoodId) return item.savedFoodId;
     const foodId = `custom-ai-${Date.now()}-${idxOffset}`;
     const per100g = convertPerServingToPer100g(item.baseNutrients, item.baseGrams);
-    onSaveAsCustomFood({
+    onSaveFoodItem({
       id: foodId,
       name: item.name.trim() || '识别食物',
       category: '家常菜',
@@ -284,7 +305,58 @@ export function LogMealTab({
     setSavedToast(`已记录：${selectedFood.name}（${activeTotalGrams}g）`);
   };
 
+  const handleApplyQuickServingGrams = () => {
+    if (!selectedFood || draftServingGrams <= 0) return;
+    const rounded = Math.round(draftServingGrams * 10) / 10;
+    onSaveFoodItem({
+      ...selectedFood,
+      gramsPerServing: rounded
+    });
+    setGramsValue(rounded);
+    setEditingServingPreset(false);
+    setSavedToast(`已将「${selectedFood.name}」的每 1 ${selectedFood.servingLabel} 改为 ${rounded}g`);
+  };
+
   const visibleKeys = getVisibleNutrientKeys(nutrientMode);
+
+  if (!mealChosen) {
+    return (
+      <section className="card meal-picker-stage">
+        <div style={{ textAlign: 'center', marginBottom: 14 }}>
+          <span className="section-label">{selectedDate}</span>
+          <h2 className="date-title" style={{ justifyContent: 'center', marginTop: 4 }}>
+            这一顿记在哪里？
+          </h2>
+          <div className="muted-text" style={{ marginTop: 4 }}>
+            先选餐别再记录，避免记混时间段
+          </div>
+        </div>
+
+        <div className="meal-card-grid">
+          {MEAL_CARDS.map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.value}
+                type="button"
+                className="meal-big-card"
+                onClick={() => {
+                  setMealType(card.value);
+                  setMealChosen(true);
+                }}
+              >
+                <span className="meal-big-icon">
+                  <Icon size={24} />
+                </span>
+                <span className="meal-big-title">{card.label}</span>
+                <span className="meal-big-hint">{card.hint}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <>
@@ -332,7 +404,7 @@ export function LogMealTab({
       </section>
 
       {savedToast && (
-        <div className="alert alert-success" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="alert alert-success" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <span>{savedToast}</span>
           <button type="button" className="btn btn-primary btn-sm" onClick={onGoToDashboard}>
             看今日汇总
@@ -475,13 +547,12 @@ export function LogMealTab({
                     <div className="row-2" style={{ alignItems: 'center' }}>
                       <div className="field">
                         <span className="field-label">估算重量（克 g，可手动微调）</span>
-                        <input
-                          type="number"
+                        <NumericInput
                           min={1}
-                          className="input"
+                          emptyFallback={100}
                           value={item.currentGrams}
-                          onChange={(e) => {
-                            const g = Math.max(0, Number(e.target.value) || 0);
+                          onValueChange={(v) => {
+                            const g = Math.max(0, v ?? 0);
                             setAiItems((prev) =>
                               prev.map((row) =>
                                 row.localId === item.localId ? { ...row, currentGrams: g } : row
@@ -505,7 +576,7 @@ export function LogMealTab({
                 );
               })}
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#374151', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#474d55', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={alsoSaveToLibrary}
@@ -527,13 +598,49 @@ export function LogMealTab({
             <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="card-header" style={{ marginBottom: 0 }}>
                 <h2 className="card-title">
-                  <Scale size={16} color="#10b981" />
+                  <Scale size={16} color="var(--accent)" />
                   {selectedFood.name}
                 </h2>
-                <span className="muted-text">
-                  1 {selectedFood.servingLabel} = {selectedFood.gramsPerServing}g
-                </span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    setDraftServingGrams(selectedFood.gramsPerServing);
+                    setEditingServingPreset((s) => !s);
+                  }}
+                >
+                  <SlidersHorizontal size={13} />
+                  1{selectedFood.servingLabel}={selectedFood.gramsPerServing}g
+                </button>
               </div>
+
+              {editingServingPreset && (
+                <div className="alert alert-info" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                    自定义该食物的每份重量（如需改详细营养素，请在底部「食物库」点编辑）
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="muted-text" style={{ flexShrink: 0 }}>
+                      1 {selectedFood.servingLabel} =
+                    </span>
+                    <NumericInput
+                      min={0.5}
+                      emptyFallback={selectedFood.gramsPerServing}
+                      value={draftServingGrams}
+                      onValueChange={(v) => setDraftServingGrams(v ?? 0)}
+                      style={{ width: 90, textAlign: 'center', fontWeight: 700, padding: '8px' }}
+                    />
+                    <span className="muted-text">克</span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleApplyQuickServingGrams}
+                    >
+                      保存规格
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="seg-tabs">
                 <button
@@ -562,14 +669,13 @@ export function LogMealTab({
                     >
                       -0.5
                     </button>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.1"
-                      className="input"
+                    <NumericInput
+                      min={0.1}
+                      emptyFallback={1}
+                      ariaLabel="数量"
                       style={{ textAlign: 'center', fontWeight: 700 }}
                       value={servingsValue}
-                      onChange={(e) => setServingsValue(Math.max(0, Number(e.target.value) || 0))}
+                      onValueChange={(v) => setServingsValue(Math.max(0, v ?? 0))}
                     />
                     <span style={{ fontWeight: 700, minWidth: 24 }}>{selectedFood.servingLabel}</span>
                     <button
@@ -592,13 +698,13 @@ export function LogMealTab({
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <input
-                      type="number"
-                      min="1"
-                      className="input"
+                    <NumericInput
+                      min={1}
+                      emptyFallback={100}
+                      ariaLabel="重量克数"
                       style={{ fontWeight: 700 }}
                       value={gramsValue}
-                      onChange={(e) => setGramsValue(Math.max(0, Number(e.target.value) || 0))}
+                      onValueChange={(v) => setGramsValue(Math.max(0, v ?? 0))}
                     />
                     <span style={{ fontWeight: 700 }}>克 (g)</span>
                   </div>
@@ -619,7 +725,7 @@ export function LogMealTab({
 
               <div
                 style={{
-                  background: '#f8faf9',
+                  background: '#f6f7f3',
                   borderRadius: 12,
                   padding: 10,
                   display: 'grid',
@@ -655,12 +761,12 @@ export function LogMealTab({
 
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="field-label">食物卡片（按上次使用时间排序）</span>
+              <span className="field-label">食物卡片（自定义优先置顶，按上次使用排序）</span>
             </div>
             <div style={{ position: 'relative' }}>
               <Search
                 size={16}
-                color="#9ca3af"
+                color="#a7acb3"
                 style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}
               />
               <input
@@ -704,6 +810,8 @@ export function LogMealTab({
                         setSelectedFoodId(food.id);
                         setServingsValue(1);
                         setGramsValue(food.gramsPerServing);
+                        setDraftServingGrams(food.gramsPerServing);
+                        setEditingServingPreset(false);
                       }}
                     >
                       <div style={{ minWidth: 0 }}>

@@ -21,6 +21,7 @@ import type {
 import { AI_PROVIDER_PRESETS } from '../services/aiVision';
 import { exportAllData, importAllData } from '../services/storage';
 import { ACTIVITY_OPTIONS, GOAL_OPTIONS } from '../utils/nutrition';
+import { NumericInput } from './NumericInput';
 
 interface ProfileSettingsTabProps {
   profile: UserProfile;
@@ -42,6 +43,8 @@ export function ProfileSettingsTab({
   const [showKey, setShowKey] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handlePresetChange = (preset: AIProviderPreset) => {
@@ -65,6 +68,30 @@ export function ProfileSettingsTab({
     URL.revokeObjectURL(url);
     setStatusMsg('已导出本地备份文件');
     setErrorMsg('');
+  };
+
+  const handleCopyBackup = async () => {
+    try {
+      await navigator.clipboard.writeText(exportAllData());
+      setStatusMsg('已复制完整备份文本，可粘贴到手机备忘录保存');
+      setErrorMsg('');
+    } catch {
+      setErrorMsg('自动复制失败，请使用导出文件');
+    }
+  };
+
+  const handleImportText = () => {
+    if (!pasteText.trim()) return;
+    try {
+      importAllData(pasteText.trim());
+      onDataImported();
+      setPasteText('');
+      setPasteBoxOpen(false);
+      setStatusMsg('备份数据已恢复');
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '备份文本格式不正确');
+    }
   };
 
   const handleImport = async (file?: File) => {
@@ -98,7 +125,7 @@ export function ProfileSettingsTab({
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
-            <Activity size={17} color="#10b981" />
+            <Activity size={17} color="var(--accent)" />
             身体参数与每日营养算法
           </h2>
           <span className="tag">Mifflin-St Jeor + DRIs</span>
@@ -118,11 +145,12 @@ export function ProfileSettingsTab({
           </div>
           <div className="field">
             <label className="field-label">年龄</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={14}
+              max={95}
+              emptyFallback={26}
               value={profile.age}
-              onChange={(e) => onUpdateProfile({ ...profile, age: Number(e.target.value) || 25 })}
+              onValueChange={(v) => onUpdateProfile({ ...profile, age: Math.round(v ?? 26) })}
             />
           </div>
         </div>
@@ -130,25 +158,22 @@ export function ProfileSettingsTab({
         <div className="row-2">
           <div className="field">
             <label className="field-label">身高 (cm)</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={120}
+              max={230}
+              emptyFallback={170}
               value={profile.heightCm}
-              onChange={(e) =>
-                onUpdateProfile({ ...profile, heightCm: Number(e.target.value) || 170 })
-              }
+              onValueChange={(v) => onUpdateProfile({ ...profile, heightCm: v ?? 170 })}
             />
           </div>
           <div className="field">
             <label className="field-label">体重 (kg)</label>
-            <input
-              type="number"
-              step="0.5"
-              className="input"
+            <NumericInput
+              min={30}
+              max={250}
+              emptyFallback={65}
               value={profile.weightKg}
-              onChange={(e) =>
-                onUpdateProfile({ ...profile, weightKg: Number(e.target.value) || 65 })
-              }
+              onValueChange={(v) => onUpdateProfile({ ...profile, weightKg: v ?? 65 })}
             />
           </div>
         </div>
@@ -214,62 +239,42 @@ export function ProfileSettingsTab({
         <div className="row-2">
           <div className="field">
             <label className="field-label">目标热量 (kcal)</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={100}
+              allowEmpty
               placeholder={`自动 ${targets.nutrients.calories}`}
-              value={profile.customCalories ?? ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  customCalories: e.target.value ? Number(e.target.value) : undefined
-                })
-              }
+              value={profile.customCalories}
+              onValueChange={(v) => onUpdateProfile({ ...profile, customCalories: v })}
             />
           </div>
           <div className="field">
             <label className="field-label">目标蛋白 (g)</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={1}
+              allowEmpty
               placeholder={`自动 ${targets.nutrients.protein}g`}
-              value={profile.customProtein ?? ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  customProtein: e.target.value ? Number(e.target.value) : undefined
-                })
-              }
+              value={profile.customProtein}
+              onValueChange={(v) => onUpdateProfile({ ...profile, customProtein: v })}
             />
           </div>
           <div className="field">
             <label className="field-label">目标碳水 (g)</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={1}
+              allowEmpty
               placeholder={`自动 ${targets.nutrients.carbs}g`}
-              value={profile.customCarbs ?? ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  customCarbs: e.target.value ? Number(e.target.value) : undefined
-                })
-              }
+              value={profile.customCarbs}
+              onValueChange={(v) => onUpdateProfile({ ...profile, customCarbs: v })}
             />
           </div>
           <div className="field">
             <label className="field-label">目标脂肪 (g)</label>
-            <input
-              type="number"
-              className="input"
+            <NumericInput
+              min={1}
+              allowEmpty
               placeholder={`自动 ${targets.nutrients.fat}g`}
-              value={profile.customFat ?? ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  customFat: e.target.value ? Number(e.target.value) : undefined
-                })
-              }
+              value={profile.customFat}
+              onValueChange={(v) => onUpdateProfile({ ...profile, customFat: v })}
             />
           </div>
         </div>
@@ -278,7 +283,7 @@ export function ProfileSettingsTab({
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
-            <Bot size={17} color="#7c3aed" />
+            <Bot size={17} color="#16191d" />
             拍照 AI 识图接口设置
           </h2>
         </div>
@@ -351,7 +356,7 @@ export function ProfileSettingsTab({
         <div className="row-2">
           <button type="button" className="btn btn-secondary" onClick={handleExport}>
             <Download size={16} />
-            导出备份 JSON
+            导出备份文件
           </button>
           <button
             type="button"
@@ -359,7 +364,17 @@ export function ProfileSettingsTab({
             onClick={() => fileInputRef.current?.click()}
           >
             <Upload size={16} />
-            导入恢复备份
+            从文件恢复
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={handleCopyBackup}>
+            复制备份文本
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setPasteBoxOpen((v) => !v)}
+          >
+            {pasteBoxOpen ? '收起粘贴框' : '粘贴文本恢复'}
           </button>
           <input
             ref={fileInputRef}
@@ -369,6 +384,21 @@ export function ProfileSettingsTab({
             onChange={(e) => handleImport(e.target.files?.[0])}
           />
         </div>
+
+        {pasteBoxOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <textarea
+              className="textarea"
+              rows={4}
+              placeholder="把之前复制的备份 JSON 文本粘贴到这里"
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleImportText}>
+              确认恢复数据
+            </button>
+          </div>
+        )}
 
         <div className="alert alert-info" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
