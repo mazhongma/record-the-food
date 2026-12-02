@@ -5,7 +5,11 @@ import {
   getCalorieStatusLevel,
   pickStatusMessage
 } from '../src/data/statusMessages.ts';
-import { buildConsultContext } from '../src/services/aiConsult.ts';
+import {
+  buildConsultContext,
+  formatCompactConsultContext,
+  getActiveChatModel
+} from '../src/services/aiConsult.ts';
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
 import {
   calculateDailyTargets,
@@ -328,5 +332,20 @@ const proteinPie7 = buildNutrientPieStats({
   profile: baseProfile
 });
 assert.equal(proteinPie7.totalRecommended, proteinPie.totalRecommended * 7);
+
+// 14. 验证 AI 问诊压缩上下文与极速文字模型选择
+const compactText = formatCompactConsultContext(consultCtx);
+assert.ok(compactText.includes('2026-12-01'));
+assert.ok(compactText.includes('鸡胸肉'));
+assert.equal(
+  getActiveChatModel({
+    providerPreset: 'zhipu',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    apiKey: 'test',
+    model: 'glm-4v-flash',
+    chatModel: 'glm-4-flash'
+  }),
+  'glm-4-flash'
+);
 
 console.log('All nutrition algorithm tests passed!');

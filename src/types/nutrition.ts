@@ -155,7 +155,8 @@ export interface AISettings {
   providerPreset: AIProviderPreset;
   baseUrl: string;
   apiKey: string;
-  model: string;
+  model: string; // 拍照识图使用的视觉模型
+  chatModel?: string; // 问诊与月报使用的极速纯文本模型（留空则复用 model）
 }
 
 export interface AIFoodRecognitionItem {

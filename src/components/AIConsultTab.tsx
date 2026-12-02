@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Bot,
   ClipboardCheck,
   Database,
+  Edit3,
   Loader2,
+  RotateCcw,
   Send,
   Sparkles,
+  Square,
   Trash2
 } from 'lucide-react';
 import type {
@@ -18,8 +21,15 @@ import type {
 import {
   type ConsultMessage,
   askAIConsultant,
-  buildConsultContext
+  buildConsultContext,
+  getActiveChatModel
 } from '../services/aiConsult';
+import {
+  DEFAULT_SUMMARY_PROMPT_TEMPLATE,
+  loadSummaryPromptTemplate,
+  saveSummaryPromptTemplate
+} from '../services/storage';
+import { MarkdownView } from './MarkdownView';
 
 interface AIConsultTabProps {
   selectedDate: string;
@@ -54,7 +64,17 @@ export function AIConsultTab({
   const [question, setQuestion] = useState('');
   const [includeUserData, setIncludeUserData] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [summaryTemplate, setSummaryTemplate] = useState<string>(loadSummaryPromptTemplate);
+  const [editingTemplate, setEditingTemplate] = useState(false);
+  const [draftTemplate, setDraftTemplate] = useState(summaryTemplate);
+  const [templateToast, setTemplateToast] = useState('');
+
+  const abortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const activeChatModel = getActiveChatModel(aiSettings);
 
   const contextSnapshot = useMemo(
     () =>
@@ -68,11 +88,17 @@ export function AIConsultTab({
     [selectedDate, profile, dailyExercises, logs, allFoods]
   );
 
+  const handleStop = () => {
+    abortRef.current?.abort();
+  };
+
   const handleSend = async (rawPrompt?: string, forceAttachData = false) => {
     const text = (rawPrompt ?? question).trim();
     if (!text || loading) return;
 
     setErrorMsg('');
+    setTemplateToast('');
+    setStreamingText('');
     const userMsg: ConsultMessage = {
       id: `msg-u-${Date.now()}`,
       role: 'user',
@@ -83,6 +109,10 @@ export function AIConsultTab({
     onUpdateMessages(nextHistory);
     if (!rawPrompt) setQuestion('');
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let latestStream = '';
+
     setLoading(true);
     try {
       const replyText = await askAIConsultant({
@@ -90,7 +120,12 @@ export function AIConsultTab({
         question: text,
         includeUserData: forceAttachData || includeUserData,
         contextSnapshot,
-        settings: aiSettings
+        settings: aiSettings,
+        signal: controller.signal,
+        onChunk: (acc) => {
+          latestStream = acc;
+          setStreamingText(acc);
+        }
       });
       const assistantMsg: ConsultMessage = {
         id: `msg-a-${Date.now()}`,
@@ -100,16 +135,55 @@ export function AIConsultTab({
       };
       onUpdateMessages([...nextHistory, assistantMsg]);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'AI 问诊请求出错');
+      if (err instanceof Error && err.name === 'AbortError') {
+        const stoppedContent = latestStream.trim()
+          ? `${latestStream.trim()}\n\n> *（已手动终止本次回答）*`
+          : '> *（已在思考阶段手动终止回答）*';
+        onUpdateMessages([
+          ...nextHistory,
+          {
+            id: `msg-a-${Date.now()}`,
+            role: 'assistant',
+            content: stoppedContent,
+            createdAt: Date.now()
+          }
+        ]);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'AI 问诊请求出错');
+      }
     } finally {
+      abortRef.current = null;
+      setStreamingText('');
       setLoading(false);
     }
   };
 
-  const handleSummarizeToday = () => {
+  // 一键总结只填入输入框供用户修改，不自动发出
+  const handleFillSummaryPrompt = () => {
     if (!includeUserData) setIncludeUserData(true);
-    const prompt = `请全面总结我今天（${selectedDate}）的摄食情况：1）评估热量、蛋白质、碳水、脂肪及纤维/钠/微营养素达标情况；2）点评今天已吃食物的搭配优缺点；3）结合我今天的运动情况和食物库现有食材，给出今天剩余时间或明天的具体改进建议（精确到食物与克数）。`;
-    void handleSend(prompt, true);
+    const filled = summaryTemplate.replace(/\{date\}/g, selectedDate);
+    setQuestion(filled);
+    setTemplateToast('已将今日总结提示填入下方输入框，可直接修改后点击发送');
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const handleSaveTemplate = () => {
+    const clean = draftTemplate.trim() || DEFAULT_SUMMARY_PROMPT_TEMPLATE;
+    setSummaryTemplate(clean);
+    setDraftTemplate(clean);
+    saveSummaryPromptTemplate(clean);
+    setEditingTemplate(false);
+    setTemplateToast('已保存一键总结预设');
+  };
+
+  const handleResetTemplate = () => {
+    setSummaryTemplate(DEFAULT_SUMMARY_PROMPT_TEMPLATE);
+    setDraftTemplate(DEFAULT_SUMMARY_PROMPT_TEMPLATE);
+    saveSummaryPromptTemplate(DEFAULT_SUMMARY_PROMPT_TEMPLATE);
+    setTemplateToast('已恢复默认一键总结预设');
   };
 
   return (
@@ -120,7 +194,7 @@ export function AIConsultTab({
             <Bot size={17} color="#16191d" />
             AI 营养问诊
           </h2>
-          {messages.length > 0 && (
+          {messages.length > 0 && !loading && (
             <button
               type="button"
               className="btn btn-outline btn-sm"
@@ -136,8 +210,7 @@ export function AIConsultTab({
         </div>
 
         <div className="muted-text">
-          使用当前模型（<strong>{aiSettings.model || '未配置'}</strong>），可直接读取你的饮食记录、近
-          7 天趋势与手头食物库来给建议，也可以随便问营养与健身问题。
+          当前问诊模型：<strong>{activeChatModel || '未配置'}</strong>（流式输出 + Markdown 排版，可在「我的」修改文字模型）。
         </div>
 
         <label
@@ -180,15 +253,73 @@ export function AIConsultTab({
           </div>
         )}
 
-        <button
-          type="button"
-          className="btn btn-primary btn-block"
-          disabled={loading}
-          onClick={handleSummarizeToday}
-        >
-          {loading ? <Loader2 size={17} className="spin" /> : <ClipboardCheck size={17} />}
-          {loading ? 'AI 正在分析今日摄食...' : `一键总结今日（${selectedDate.slice(5)}）摄食并提建议`}
-        </button>
+        {/* 一键总结填入按钮 + 自定义预设编辑按钮 */}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ flex: 1 }}
+            onClick={handleFillSummaryPrompt}
+          >
+            <ClipboardCheck size={17} />
+            一键填入今日总结（可修改）
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ padding: '0 12px', flexShrink: 0 }}
+            onClick={() => {
+              setDraftTemplate(summaryTemplate);
+              setEditingTemplate((v) => !v);
+            }}
+          >
+            <Edit3 size={15} />
+            改预设
+          </button>
+        </div>
+
+        {editingTemplate && (
+          <div
+            style={{
+              background: '#f6f7f3',
+              border: '1px solid var(--line)',
+              borderRadius: 13,
+              padding: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}
+          >
+            <div className="field-label">
+              编辑一键总结预设文本（可用 <code>{'{date}'}</code> 自动替换为当前日期）
+            </div>
+            <textarea
+              className="textarea"
+              rows={3}
+              style={{ background: '#ffffff' }}
+              value={draftTemplate}
+              onChange={(e) => setDraftTemplate(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveTemplate}>
+                保存预设
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={handleResetTemplate}>
+                <RotateCcw size={13} />
+                恢复默认
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEditingTemplate(false)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        {templateToast && <div className="alert alert-success">{templateToast}</div>}
 
         <div className="chip-scroll">
           {QUICK_QUESTIONS.map((q) => (
@@ -207,9 +338,9 @@ export function AIConsultTab({
       </section>
 
       <section className="card chat-box">
-        {messages.length === 0 ? (
+        {messages.length === 0 && !loading ? (
           <div className="muted-text" style={{ textAlign: 'center', padding: '24px 10px' }}>
-            点击上方快捷问题，或在下方输入你的问题（例如：“今天蛋白质还差多少？吃多少克鸡胸肉补齐？”）。
+            点上方「一键填入今日总结」可把预设填进输入框修改后再发，也可以直接提问。
           </div>
         ) : (
           <div className="chat-list">
@@ -221,16 +352,36 @@ export function AIConsultTab({
                 <div className="chat-role">
                   {msg.role === 'user' ? '我' : 'AI 营养顾问'}
                 </div>
-                <div className="chat-text">{msg.content}</div>
+                {msg.role === 'assistant' ? (
+                  <MarkdownView content={msg.content} />
+                ) : (
+                  <div className="chat-text">{msg.content}</div>
+                )}
               </div>
             ))}
+
             {loading && (
               <div className="chat-bubble chat-ai">
-                <div className="chat-role">AI 营养顾问</div>
-                <div className="chat-text" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Loader2 size={16} className="spin" color="var(--accent)" />
-                  <span>正在结合你的饮食数据思考分析，请稍候...</span>
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <span className="chat-role" style={{ marginBottom: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Loader2 size={13} className="spin" color="var(--accent)" />
+                    {streamingText ? 'AI 正在回答...' : 'AI 正在思考...'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
+                    onClick={handleStop}
+                  >
+                    <Square size={11} />
+                    终止回答
+                  </button>
                 </div>
+                {streamingText ? (
+                  <MarkdownView content={streamingText} />
+                ) : (
+                  <div className="muted-text">正在等待模型响应，可随时点击“终止回答”取消...</div>
+                )}
               </div>
             )}
           </div>
@@ -240,9 +391,10 @@ export function AIConsultTab({
 
         <div className="chat-input-row">
           <textarea
+            ref={inputRef}
             className="textarea"
-            rows={2}
-            placeholder="输入营养问题或让 AI 评估你的饮食..."
+            rows={3}
+            placeholder="输入营养问题，或点上方「一键填入今日总结」修改后发送..."
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => {
@@ -252,16 +404,28 @@ export function AIConsultTab({
               }
             }}
           />
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ alignSelf: 'stretch', minWidth: 52, padding: '0 12px' }}
-            disabled={loading || !question.trim()}
-            aria-label="发送问题"
-            onClick={() => handleSend()}
-          >
-            {loading ? <Loader2 size={17} className="spin" /> : <Send size={17} />}
-          </button>
+          {loading ? (
+            <button
+              type="button"
+              className="btn btn-danger"
+              style={{ alignSelf: 'stretch', minWidth: 58, padding: '0 10px' }}
+              aria-label="终止回答"
+              onClick={handleStop}
+            >
+              <Square size={16} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ alignSelf: 'stretch', minWidth: 58, padding: '0 10px' }}
+              disabled={!question.trim()}
+              aria-label="发送问题"
+              onClick={() => handleSend()}
+            >
+              <Send size={17} />
+            </button>
+          )}
         </div>
 
         <div className="muted-text" style={{ fontSize: 11 }}>

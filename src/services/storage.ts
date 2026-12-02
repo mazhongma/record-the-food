@@ -16,8 +16,12 @@ const KEYS = {
   dailyExercises: 'fitbite_v1_daily_exercises',
   logs: 'fitbite_v1_logs',
   aiSettings: 'fitbite_v1_ai_settings',
-  consultMessages: 'fitbite_v1_consult_messages'
+  consultMessages: 'fitbite_v1_consult_messages',
+  summaryPromptTemplate: 'fitbite_v1_summary_prompt_template'
 } as const;
+
+export const DEFAULT_SUMMARY_PROMPT_TEMPLATE =
+  '请帮我总结今天（{date}）的摄食情况：1）热量和蛋白质/碳水/脂肪/纤维/钠是否合理；2）点评今天的食物搭配；3）结合今日运动和我手头食物库，给出今天剩余时间或明天的具体调整建议（标明克数）。';
 
 export const DEFAULT_PROFILE: UserProfile = {
   gender: 'male',
@@ -33,7 +37,8 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   providerPreset: 'zhipu',
   baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
   apiKey: '',
-  model: 'glm-4v-flash'
+  model: 'glm-4v-flash',
+  chatModel: 'glm-4-flash'
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -112,7 +117,17 @@ export function saveLogs(logs: FoodLogEntry[]): boolean {
 }
 
 export function loadAISettings(): AISettings {
-  return { ...DEFAULT_AI_SETTINGS, ...readJson<Partial<AISettings>>(KEYS.aiSettings, {}) };
+  const saved = readJson<Partial<AISettings>>(KEYS.aiSettings, {});
+  const merged: AISettings = { ...DEFAULT_AI_SETTINGS, ...saved };
+  // 兼容旧版未配置 chatModel 的本地数据：自动按服务商匹配极速纯文本模型，避免问诊走慢速视觉模型
+  if (saved.chatModel === undefined) {
+    if (merged.providerPreset === 'zhipu') merged.chatModel = 'glm-4-flash';
+    else if (merged.providerPreset === 'deepseek') merged.chatModel = 'deepseek-chat';
+    else if (merged.providerPreset === 'qwen') merged.chatModel = 'qwen-turbo';
+    else if (merged.providerPreset === 'siliconflow') merged.chatModel = 'Qwen/Qwen2.5-7B-Instruct';
+    else merged.chatModel = merged.model;
+  }
+  return merged;
 }
 
 export function saveAISettings(settings: AISettings): boolean {
@@ -125,6 +140,29 @@ export function loadConsultMessages(): ConsultMessage[] {
 
 export function saveConsultMessages(messages: ConsultMessage[]): boolean {
   return writeJson(KEYS.consultMessages, messages.slice(-40));
+}
+
+export function loadSummaryPromptTemplate(): string {
+  try {
+    const raw = localStorage.getItem(KEYS.summaryPromptTemplate);
+    return raw && raw.trim() ? raw : DEFAULT_SUMMARY_PROMPT_TEMPLATE;
+  } catch {
+    return DEFAULT_SUMMARY_PROMPT_TEMPLATE;
+  }
+}
+
+export function saveSummaryPromptTemplate(template: string): boolean {
+  try {
+    const clean = template.trim();
+    if (!clean) {
+      localStorage.removeItem(KEYS.summaryPromptTemplate);
+    } else {
+      localStorage.setItem(KEYS.summaryPromptTemplate, clean);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface BackupPayload {

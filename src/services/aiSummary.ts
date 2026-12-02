@@ -56,7 +56,8 @@ export async function generateMonthlyMarkdownWithAI(
   if (!settings.apiKey.trim()) {
     throw new Error('尚未填写大模型 API Key，请先到「我的」页面配置后使用 AI 总结');
   }
-  if (!settings.baseUrl.trim() || !settings.model.trim()) {
+  const activeModel = (settings.chatModel?.trim() || settings.model.trim());
+  if (!settings.baseUrl.trim() || !activeModel) {
     throw new Error('模型接口地址或模型名称不能为空');
   }
 
@@ -122,8 +123,9 @@ export async function generateMonthlyMarkdownWithAI(
       Authorization: `Bearer ${settings.apiKey.trim()}`
     },
     body: JSON.stringify({
-      model: settings.model.trim(),
+      model: activeModel,
       temperature: 0.3,
+      max_tokens: 1500,
       messages: [
         { role: 'system', content: systemPrompt },
         {

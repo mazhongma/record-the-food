@@ -54,7 +54,8 @@ export function ProfileSettingsTab({
       ...aiSettings,
       providerPreset: preset,
       baseUrl: info.baseUrl || aiSettings.baseUrl,
-      model: info.defaultModel || aiSettings.model
+      model: info.defaultModel || aiSettings.model,
+      chatModel: info.defaultChatModel || aiSettings.chatModel || info.defaultModel
     });
   };
 
@@ -332,21 +333,31 @@ export function ProfileSettingsTab({
           </div>
         </div>
 
+        <div className="field">
+          <label className="field-label">接口 Base URL</label>
+          <input
+            className="input"
+            value={aiSettings.baseUrl}
+            onChange={(e) => onUpdateAISettings({ ...aiSettings, baseUrl: e.target.value })}
+          />
+        </div>
+
         <div className="row-2">
           <div className="field">
-            <label className="field-label">接口 Base URL</label>
-            <input
-              className="input"
-              value={aiSettings.baseUrl}
-              onChange={(e) => onUpdateAISettings({ ...aiSettings, baseUrl: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label className="field-label">视觉模型名称</label>
+            <label className="field-label">拍照视觉模型</label>
             <input
               className="input"
               value={aiSettings.model}
               onChange={(e) => onUpdateAISettings({ ...aiSettings, model: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label">问诊/月报文字模型（更快）</label>
+            <input
+              className="input"
+              placeholder="留空则复用视觉模型"
+              value={aiSettings.chatModel ?? ''}
+              onChange={(e) => onUpdateAISettings({ ...aiSettings, chatModel: e.target.value })}
             />
           </div>
         </div>

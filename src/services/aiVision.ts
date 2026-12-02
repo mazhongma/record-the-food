@@ -8,48 +8,55 @@ import { createEmptyNutrients, normalizeNutrientsWithAtwater } from '../utils/nu
 
 export const AI_PROVIDER_PRESETS: Record<
   AIProviderPreset,
-  { label: string; baseUrl: string; defaultModel: string; hint: string }
+  { label: string; baseUrl: string; defaultModel: string; defaultChatModel: string; hint: string }
 > = {
   zhipu: {
     label: '智谱清言 (GLM-4V-Flash 免费)',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-4v-flash',
-    hint: '注册智谱开放平台即可免费领 Key，国内直连稳定'
+    defaultChatModel: 'glm-4-flash',
+    hint: '拍照用免费 glm-4v-flash，文字问诊默认用免费极速 glm-4-flash（响应快数倍）'
   },
   deepseek: {
-    label: 'DeepSeek (deepseek-flash 看图版)',
+    label: 'DeepSeek (看图 + 对话)',
     baseUrl: 'https://api.deepseek.com',
     defaultModel: 'deepseek-flash',
-    hint: 'DeepSeek 官方多模态接口（需使用支持看图的模型，纯文本 deepseek-chat 不支持识图）'
+    defaultChatModel: 'deepseek-chat',
+    hint: '拍照用 deepseek-flash，文字问诊与月报默认用极速 deepseek-chat'
   },
   qwen: {
     label: '阿里通义千问 (Qwen-VL)',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     defaultModel: 'qwen-vl-plus',
-    hint: '阿里云百炼平台 OpenAI 兼容接口，中餐识别准'
+    defaultChatModel: 'qwen-turbo',
+    hint: '阿里云百炼平台 OpenAI 兼容接口，文字问诊默认用 qwen-turbo 更快'
   },
   siliconflow: {
     label: '硅基流动 (SiliconFlow)',
     baseUrl: 'https://api.siliconflow.cn/v1',
     defaultModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
-    hint: '支持多种开源视觉大模型，国内直连'
+    defaultChatModel: 'Qwen/Qwen2.5-7B-Instruct',
+    hint: '支持多种开源视觉与纯文本模型，国内直连'
   },
   gemini_openai: {
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
+    defaultChatModel: 'gemini-2.5-flash',
     hint: '需网络可访问 Google API'
   },
   openai: {
     label: 'OpenAI (GPT-4o-mini)',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
+    defaultChatModel: 'gpt-4o-mini',
     hint: '通用多模态模型，识别精度高'
   },
   custom: {
     label: '自定义兼容接口',
     baseUrl: '',
     defaultModel: '',
+    defaultChatModel: '',
     hint: '填写任意支持 OpenAI Vision 格式的接口地址'
   }
 };

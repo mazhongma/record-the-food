@@ -24,6 +24,7 @@ import {
   buildMonthStats,
   getMonthlyReminderInfo
 } from '../utils/trends';
+import { MarkdownView } from './MarkdownView';
 
 interface TrendsTabProps {
   selectedDate: string;
@@ -61,6 +62,7 @@ export function TrendsTab({
   const reminder = useMemo(() => getMonthlyReminderInfo(todayDate), [todayDate]);
   const [summaryMonth, setSummaryMonth] = useState<string>(reminder.targetMonth);
   const [mdContent, setMdContent] = useState<string>('');
+  const [mdViewMode, setMdViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [mdLoading, setMdLoading] = useState(false);
   const [mdError, setMdError] = useState('');
   const [mdToast, setMdToast] = useState('');
@@ -397,7 +399,7 @@ export function TrendsTab({
         </div>
 
         <div className="muted-text">
-          基于你配置的大模型（当前：{aiSettings.model || '未配置'}）汇总整月饮食与运动数据并生成
+          基于你配置的文字模型（当前：{aiSettings.chatModel || aiSettings.model || '未配置'}）汇总整月饮食与运动数据并生成
           <code>.md</code> 报告；每月 1 号与最后一天会自动弹窗提醒。
         </div>
 
@@ -459,7 +461,29 @@ export function TrendsTab({
 
         {mdContent && (
           <>
-            <pre className="md-preview">{mdContent}</pre>
+            <div className="seg-tabs">
+              <button
+                type="button"
+                className={`seg-btn ${mdViewMode === 'rendered' ? 'active' : ''}`}
+                onClick={() => setMdViewMode('rendered')}
+              >
+                排版预览
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${mdViewMode === 'raw' ? 'active' : ''}`}
+                onClick={() => setMdViewMode('raw')}
+              >
+                Markdown 原文
+              </button>
+            </div>
+            {mdViewMode === 'rendered' ? (
+              <div className="md-rendered-box">
+                <MarkdownView content={mdContent} />
+              </div>
+            ) : (
+              <pre className="md-preview">{mdContent}</pre>
+            )}
             <div className="row-2">
               <button type="button" className="btn btn-primary" onClick={handleDownloadMd}>
                 <Download size={16} />

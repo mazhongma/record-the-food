@@ -1724,3 +1724,136 @@ code {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Markdown 富文本排版样式 ---------- */
+
+.md-body {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.md-body > *:first-child {
+  margin-top: 0;
+}
+
+.md-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.md-h {
+  font-weight: 700;
+  color: var(--ink);
+  margin: 12px 0 6px;
+  line-height: 1.35;
+}
+
+.md-h1 {
+  font-size: 17px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+}
+
+.md-h2 {
+  font-size: 15.5px;
+}
+
+.md-h3,
+.md-h4 {
+  font-size: 14.5px;
+  color: var(--accent-ink);
+}
+
+.md-p {
+  margin: 6px 0;
+}
+
+.md-list {
+  margin: 6px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.md-list li {
+  line-height: 1.55;
+}
+
+.md-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  border-radius: 0 10px 10px 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.md-hr {
+  border: none;
+  height: 1px;
+  background: var(--line);
+  margin: 10px 0;
+}
+
+.md-code-block {
+  background: #1f2429;
+  color: #f3f4ef;
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+
+.md-code-block code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.md-table th,
+.md-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-table th {
+  background: var(--surface-2);
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.md-rendered-box {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  max-height: 360px;
+  overflow-y: auto;
+}
