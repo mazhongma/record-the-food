@@ -48,6 +48,7 @@ export interface ConsultContextSnapshot {
     exerciseType?: string;
     durationMinutes: number;
   };
+  isTodayCheatDay: boolean;
   todayIntake: {
     entryCount: number;
     nutrients: Record<string, { value: number; target: number; unit: string }>;
@@ -64,6 +65,7 @@ export interface ConsultContextSnapshot {
     exerciseMinutes: number;
     exerciseBurn: number;
     hasLogs: boolean;
+    isCheatDay: boolean;
   }[];
   availableFoods: string[];
 }
@@ -72,10 +74,11 @@ export function buildConsultContext(params: {
   selectedDate: string;
   profile: UserProfile;
   dailyExercises: Record<string, DailyExercise>;
+  cheatDays?: Record<string, boolean>;
   logs: FoodLogEntry[];
   allFoods: FoodItem[];
 }): ConsultContextSnapshot {
-  const { selectedDate, profile, dailyExercises, logs, allFoods } = params;
+  const { selectedDate, profile, dailyExercises, cheatDays = {}, logs, allFoods } = params;
   const todayExercise = dailyExercises[selectedDate];
   const targets = calculateDailyTargets(profile, todayExercise);
   const todayLogs = logs.filter((l) => l.date === selectedDate);
@@ -93,7 +96,7 @@ export function buildConsultContext(params: {
     };
   }
 
-  const series7 = buildDailySeries(selectedDate, 7, logs, dailyExercises, profile);
+  const series7 = buildDailySeries(selectedDate, 7, logs, dailyExercises, profile, cheatDays);
 
   return {
     selectedDate,
@@ -123,6 +126,7 @@ export function buildConsultContext(params: {
       exerciseType: todayExercise?.exercised ? todayExercise.exerciseType : undefined,
       durationMinutes: todayExercise?.exercised ? todayExercise.durationMinutes : 0
     },
+    isTodayCheatDay: Boolean(cheatDays[selectedDate]),
     todayIntake: {
       entryCount: todayLogs.length,
       nutrients: nutrientsSummary,
@@ -144,7 +148,8 @@ export function buildConsultContext(params: {
       fat: p.fat,
       exerciseMinutes: p.exerciseMinutes,
       exerciseBurn: p.exerciseBurn,
-      hasLogs: p.hasLogs
+      hasLogs: p.hasLogs,
+      isCheatDay: p.isCheatDay
     })),
     availableFoods: allFoods.map((f) => `${f.name}(1${f.servingLabel}=${f.gramsPerServing}g)`)
   };
@@ -167,13 +172,13 @@ export function formatCompactConsultContext(ctx: ConsultContextSnapshot): string
           .join('、')
       : '无记录';
 
-  const active7 = last7Days.filter((d) => d.hasLogs || d.exerciseBurn > 0);
+  const active7 = last7Days.filter((d) => d.hasLogs || d.exerciseBurn > 0 || d.isCheatDay);
   const days7Text =
     active7.length > 0
       ? active7
           .map(
             (d) =>
-              `${d.date.slice(5)}:入${d.calories}/标${d.targetCalories}/耗${d.tdee}kcal(蛋${d.protein}碳${d.carbs}脂${d.fat}${d.exerciseMinutes > 0 ? `,动${d.exerciseMinutes}分` : ''})`
+              `${d.date.slice(5)}${d.isCheatDay ? '[放纵餐]' : ''}:入${d.calories}/标${d.targetCalories}/耗${d.tdee}kcal(蛋${d.protein}碳${d.carbs}脂${d.fat}${d.exerciseMinutes > 0 ? `,动${d.exerciseMinutes}分` : ''})`
           )
           .join('；')
       : '近7天暂无记录';
@@ -183,7 +188,7 @@ export function formatCompactConsultContext(ctx: ConsultContextSnapshot): string
     : '未运动';
 
   return [
-    `日期:${ctx.selectedDate} | 资料:${profile.gender} ${profile.age}岁 ${profile.heightCm}cm ${profile.weightKg}kg 目标:${profile.goal}`,
+    `日期:${ctx.selectedDate}${ctx.isTodayCheatDay ? '(放纵餐日)' : ''} | 资料:${profile.gender} ${profile.age}岁 ${profile.heightCm}cm ${profile.weightKg}kg 目标:${profile.goal}`,
     `今日预算:目标${todayTargets.targetCalories}kcal(BMR ${todayTargets.bmr},TDEE ${todayTargets.tdee}) | 运动:${exText}`,
     `今日营养:${nutrientParts.join('，')}`,
     `今日已吃:${mealParts}`,

@@ -18,11 +18,11 @@ export function buildLocalFallbackMarkdown(
   const dailyTable =
     activeRows.length > 0
       ? [
-          '| 日期 | 摄入(kcal) | 目标(kcal) | 蛋白(g) | 碳水(g) | 脂肪(g) | 运动(分钟/消耗) |',
-          '| --- | ---: | ---: | ---: | ---: | ---: | --- |',
+          '| 日期 | 摄入(kcal) | 目标(kcal) | 蛋白(g) | 碳水(g) | 脂肪(g) | 运动(分钟/消耗) | 备注 |',
+          '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',
           ...activeRows.map(
             (r) =>
-              `| ${r.date} | ${r.calories} | ${r.targetCalories} | ${r.protein} | ${r.carbs} | ${r.fat} | ${r.exerciseMinutes}分 / ${r.exerciseBurn} kcal |`
+              `| ${r.date} | ${r.calories} | ${r.targetCalories} | ${r.protein} | ${r.carbs} | ${r.fat} | ${r.exerciseMinutes}分 / ${r.exerciseBurn} kcal | ${r.isCheatDay ? '放纵餐日' : '-'} |`
           )
         ].join('\n')
       : '本月暂无记录明细。';
@@ -31,7 +31,7 @@ export function buildLocalFallbackMarkdown(
 
 ## 1. 基本概况
 - 健身目标：${goalLabel}（体重 ${profile.weightKg}kg / 身高 ${profile.heightCm}cm）
-- 有效记录天数：${stats.loggedDays} / ${stats.daysInMonth} 天（共 ${stats.totalEntries} 条饮食记录）
+- 有效记录天数：${stats.loggedDays} / ${stats.daysInMonth} 天（其中放纵餐日 ${stats.cheatDaysCount} 天，共 ${stats.totalEntries} 条饮食记录）
 - 日均参考目标热量：${stats.avgTargetCalories} kcal
 
 ## 2. 营养与运动统计
@@ -73,7 +73,8 @@ export async function generateMonthlyMarkdownWithAI(
       carbs: r.carbs,
       fat: r.fat,
       exerciseMinutes: r.exerciseMinutes,
-      exerciseBurn: r.exerciseBurn
+      exerciseBurn: r.exerciseBurn,
+      isCheatDay: r.isCheatDay
     }));
 
   const payload = {
@@ -88,6 +89,7 @@ export async function generateMonthlyMarkdownWithAI(
     summary: {
       daysInMonth: stats.daysInMonth,
       loggedDays: stats.loggedDays,
+      cheatDaysCount: stats.cheatDaysCount,
       totalEntries: stats.totalEntries,
       avgCalories: stats.avgCalories,
       avgTargetCalories: stats.avgTargetCalories,

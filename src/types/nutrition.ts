@@ -86,6 +86,7 @@ export interface UserProfile {
   activityLevel: ActivityLevel;
   goal: FitnessGoal;
   nutrientMode: NutrientMode;
+  cheatDayIntervalDays?: number; // 放纵餐建议间隔天数，0 表示关闭提醒，默认 7
   customCalories?: number;
   customProtein?: number;
   customCarbs?: number;
@@ -161,6 +162,7 @@ export interface AISettings {
 
 export interface AIFoodRecognitionItem {
   name: string;
+  category: FoodCategory;
   estimatedGrams: number;
   servingLabel: string;
   servings: number;

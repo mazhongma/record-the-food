@@ -3,6 +3,7 @@ import { PRESET_FOODS } from '../src/data/presetFoods.ts';
 import {
   GREEN_ENCOURAGEMENTS,
   getCalorieStatusLevel,
+  getCheatDayCountdown,
   pickStatusMessage
 } from '../src/data/statusMessages.ts';
 import {
@@ -11,6 +12,7 @@ import {
   getActiveChatModel
 } from '../src/services/aiConsult.ts';
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
+import { normalizeFoodCategory } from '../src/services/aiVision.ts';
 import {
   calculateDailyTargets,
   calculateExerciseBurn,
@@ -347,5 +349,89 @@ assert.equal(
   }),
   'glm-4-flash'
 );
+
+// 15. 验证 AI 识别食物自动分类（标准值、别名和菜名兜底推断）
+assert.equal(normalizeFoodCategory('肉蛋奶', '鸡腿'), '肉蛋奶');
+assert.equal(normalizeFoodCategory('水果', '草莓'), '蔬果');
+assert.equal(normalizeFoodCategory(undefined, '米饭'), '主食');
+assert.equal(normalizeFoodCategory('', '卤豆干'), '豆制品');
+assert.equal(normalizeFoodCategory('', '乳清蛋白粉'), '补剂饮品');
+assert.equal(normalizeFoodCategory('', '拿铁咖啡'), '补剂饮品');
+assert.equal(normalizeFoodCategory('未知', '秘制小菜'), '其他');
+
+// 16. 验证放纵餐状态豁免红灯、倒计时计算与剔除放纵日开关统计
+assert.equal(getCalorieStatusLevel(3500, 1800, true), 'cheat');
+assert.equal(pickStatusMessage('cheat', 0).title, '今日放纵餐');
+
+const noCheat = getCheatDayCountdown('2026-12-05', {}, 7);
+assert.equal(noCheat.enabled, true);
+assert.equal(noCheat.canCheatToday, true);
+
+const midCheat = getCheatDayCountdown('2026-12-05', { '2026-12-02': true }, 7);
+assert.equal(midCheat.daysRemaining, 4);
+assert.equal(midCheat.canCheatToday, false);
+assert.ok(midCheat.message.includes('还有 4 天'));
+
+const readyCheat = getCheatDayCountdown('2026-12-09', { '2026-12-02': true }, 7);
+assert.equal(readyCheat.daysRemaining, 0);
+assert.equal(readyCheat.canCheatToday, true);
+
+const activeCheat = getCheatDayCountdown('2026-12-05', { '2026-12-05': true }, 7);
+assert.equal(activeCheat.isCheatDay, true);
+
+const disabledCheat = getCheatDayCountdown('2026-12-05', {}, 0);
+assert.equal(disabledCheat.enabled, false);
+
+// 剔除放纵日统计验证
+const cheatLogs = [
+  ...pieTestLogs,
+  {
+    id: 'cheat-hotpot',
+    date: '2026-12-03',
+    mealType: 'dinner' as const,
+    foodName: '牛油火锅放纵餐',
+    source: 'ai' as const,
+    inputMode: 'grams' as const,
+    quantity: 600,
+    gramsPerServing: 600,
+    servingLabel: '份',
+    totalGrams: 600,
+    nutrients: createEmptyNutrients({ calories: 2600, protein: 80, sodium: 3200 }),
+    createdAt: 4
+  }
+];
+const cheatMap = { '2026-12-03': true };
+const monthWithCheat = buildMonthStats('2026-12', cheatLogs, {}, baseProfile, cheatMap, false);
+assert.equal(monthWithCheat.cheatDaysCount, 1);
+assert.equal(monthWithCheat.loggedDays, 2);
+
+const monthNoCheat = buildMonthStats('2026-12', cheatLogs, {}, baseProfile, cheatMap, true);
+assert.equal(monthNoCheat.loggedDays, 1);
+assert.equal(monthNoCheat.avgSodium, 2854);
+
+const pieWithCheat = buildNutrientPieStats({
+  endDateStr: '2026-12-03',
+  daysCount: 7,
+  nutrientKey: 'sodium',
+  logs: cheatLogs,
+  dailyExercises: {},
+  profile: baseProfile,
+  cheatDays: cheatMap,
+  excludeCheatDays: false
+});
+assert.equal(pieWithCheat.totalIntake, 2854 + 3200);
+
+const pieNoCheat = buildNutrientPieStats({
+  endDateStr: '2026-12-03',
+  daysCount: 7,
+  nutrientKey: 'sodium',
+  logs: cheatLogs,
+  dailyExercises: {},
+  profile: baseProfile,
+  cheatDays: cheatMap,
+  excludeCheatDays: true
+});
+assert.equal(pieNoCheat.totalIntake, 2854);
+assert.equal(pieNoCheat.totalRecommended, 2000 * 6);
 
 console.log('All nutrition algorithm tests passed!');

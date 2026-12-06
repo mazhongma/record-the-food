@@ -2,9 +2,92 @@ import type {
   AIFoodRecognitionItem,
   AIFoodRecognitionResult,
   AIProviderPreset,
-  AISettings
+  AISettings,
+  FoodCategory
 } from '../types/nutrition';
-import { createEmptyNutrients, normalizeNutrientsWithAtwater } from '../utils/nutrition';
+import { createEmptyNutrients, normalizeNutrientsWithAtwater } from '../utils/nutrition.ts';
+
+export const FOOD_CATEGORY_LIST: FoodCategory[] = [
+  '主食',
+  '肉蛋奶',
+  '蔬果',
+  '豆制品',
+  '坚果油脂',
+  '补剂饮品',
+  '家常菜',
+  '其他'
+];
+
+const CATEGORY_ALIAS_RULES: { keywords: string[]; category: FoodCategory }[] = [
+  {
+    keywords: [
+      '补剂饮品', '蛋白粉', '乳清', '电解质', '肌酸', '维生素', '补剂',
+      '饮品', '饮料', '咖啡', '拿铁', '美式', '奶茶', '果汁', '汽水', '可乐', '奶昔', '茶饮', '红茶', '绿茶', '乌龙茶', '啤酒', '红酒'
+    ],
+    category: '补剂饮品'
+  },
+  {
+    keywords: ['豆制品', '豆腐', '豆干', '豆皮', '腐竹', '千张', '纳豆', '豆浆', '素鸡', '毛豆'],
+    category: '豆制品'
+  },
+  {
+    keywords: [
+      '坚果油脂', '坚果', '核桃', '杏仁', '巴旦木', '腰果', '花生', '开心果', '夏威夷果',
+      '瓜子', '黑巧', '巧克力', '黄油', '橄榄油', '花生油', '食用油', '沙拉酱', '芝麻', '牛油果'
+    ],
+    category: '坚果油脂'
+  },
+  {
+    keywords: [
+      '主食', '米饭', '糙米', '紫米', '面条', '拉面', '意面', '面包', '吐司', '馒头',
+      '包子', '饺子', '馄饨', '燕麦', '红薯', '紫薯', '玉米', '土豆', '粉丝', '米线',
+      '河粉', '白粥', '小米粥', '杂粮', '全麦', '烧饼', '手抓饼', '谷物'
+    ],
+    category: '主食'
+  },
+  {
+    keywords: [
+      '肉蛋奶', '鸡胸', '鸡腿', '鸡翅', '鸡肉', '牛肉', '牛排', '猪肉', '里脊', '羊肉',
+      '鸭肉', '鹅肉', '鱼', '三文鱼', '金枪鱼', '虾', '蟹', '贝', '海鲜', '鸡蛋',
+      '鸭蛋', '鹌鹑蛋', '纯牛奶', '牛奶', '酸奶', '芝士', '奶酪', '火腿', '培根', '香肠'
+    ],
+    category: '肉蛋奶'
+  },
+  {
+    keywords: [
+      '蔬果', '蔬菜', '水果', '苹果', '香蕉', '猕猴桃', '橙子', '橘子', '梨', '葡萄',
+      '西瓜', '草莓', '蓝莓', '芒果', '菠萝', '桃子', '番茄', '西红柿', '黄瓜', '生菜',
+      '西兰花', '花椰菜', '甘蓝', '包菜', '卷心菜', '白菜', '青菜', '菠菜', '油麦菜',
+      '芹菜', '香菇', '金针菇', '木耳', '竹笋', '胡萝卜', '白萝卜', '茄子', '辣椒', '冬瓜', '南瓜'
+    ],
+    category: '蔬果'
+  },
+  {
+    keywords: ['家常菜', '炒', '炖', '焖', '蒸', '烧', '拌', '卤', '烤', '汤', '煲', '盖饭', '便当', '套餐', '菜肴', '火锅', '麻辣烫'],
+    category: '家常菜'
+  }
+];
+
+/**
+ * 将 AI 返回的分类或食物名称标准化为应用内置的 8 个 FoodCategory 之一
+ */
+export function normalizeFoodCategory(rawCategory?: unknown, foodName = ''): FoodCategory {
+  const raw = typeof rawCategory === 'string' ? rawCategory.trim() : '';
+  if ((FOOD_CATEGORY_LIST as string[]).includes(raw)) {
+    return raw as FoodCategory;
+  }
+
+  for (const source of [raw, foodName.trim()]) {
+    if (!source) continue;
+    for (const rule of CATEGORY_ALIAS_RULES) {
+      if (rule.keywords.some((kw) => source.includes(kw))) {
+        return rule.category;
+      }
+    }
+  }
+
+  return '其他';
+}
 
 export const AI_PROVIDER_PRESETS: Record<
   AIProviderPreset,
@@ -62,13 +145,14 @@ export const AI_PROVIDER_PRESETS: Record<
 };
 
 const VISION_SYSTEM_PROMPT = `你是一位专业的中国注册营养师与健身饮食分析师。
-请识别图片中的每一种食物/菜品，估算可食部分的重量（克），并给出该份重量的热量与营养成分估算。
+请识别图片中的每一种食物/菜品，估算可食部分的重量（克），判断它最贴合的食物分类，并给出该份重量的热量与营养成分估算。
 请严格只输出纯 JSON，不要包含额外解释文字，字段格式如下：
 {
   "summary": "一句话总结整餐情况与估重依据",
   "items": [
     {
       "name": "食物名称（中文）",
+      "category": "从 主食 / 肉蛋奶 / 蔬果 / 豆制品 / 坚果油脂 / 补剂饮品 / 家常菜 / 其他 中选一个最贴切的",
       "estimatedGrams": 150,
       "servingLabel": "份",
       "servings": 1,
@@ -207,6 +291,7 @@ async function callVisionApi(
     summary?: string;
     items?: Array<{
       name?: string;
+      category?: string;
       estimatedGrams?: number;
       servingLabel?: string;
       servings?: number;
@@ -220,10 +305,12 @@ async function callVisionApi(
   }
 
   const items: AIFoodRecognitionItem[] = parsed.items.map((item) => {
+    const name = String(item.name || '未知食物').trim();
     const estimatedGrams = Math.max(1, Math.round(Number(item.estimatedGrams) || 100));
     const rawNutrients = createEmptyNutrients(item.nutrients || {});
     return {
-      name: String(item.name || '未知食物').trim(),
+      name,
+      category: normalizeFoodCategory(item.category, name),
       estimatedGrams,
       servingLabel: String(item.servingLabel || '份').trim() || '份',
       servings: Math.max(0.1, Number(item.servings) || 1),
@@ -253,6 +340,7 @@ export async function refineFoodRecognition(params: {
   imageDataUrl: string;
   previousItems: {
     name: string;
+    category?: FoodCategory;
     grams: number;
     calories: number;
     protein: number;
@@ -272,7 +360,7 @@ ${JSON.stringify(previousItems)}
 现在用户补充/纠错说明如下：
 「${followUpNote.trim()}」
 
-请结合原图与用户的补充说明，重新修正菜品名称、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
+请结合原图与用户的补充说明，重新修正菜品名称、食物分类（category）、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
 
   return callVisionApi(imageDataUrl, userText, settings);
 }

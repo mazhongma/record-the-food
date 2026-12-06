@@ -17,10 +17,15 @@ import { ProfileSettingsTab } from './components/ProfileSettingsTab';
 import { StatsTab } from './components/StatsTab';
 import { TrendsTab } from './components/TrendsTab';
 import { PRESET_FOODS } from './data/presetFoods';
-import { getCalorieStatusLevel, pickStatusMessage } from './data/statusMessages';
+import {
+  getCalorieStatusLevel,
+  getCheatDayCountdown,
+  pickStatusMessage
+} from './data/statusMessages';
 import type { ConsultMessage } from './services/aiConsult';
 import {
   loadAISettings,
+  loadCheatDays,
   loadConsultMessages,
   loadCustomFoods,
   loadDailyExercises,
@@ -30,6 +35,7 @@ import {
   loadPresetOverrides,
   loadProfile,
   saveAISettings,
+  saveCheatDays,
   saveConsultMessages,
   saveCustomFoods,
   saveDailyExercises,
@@ -108,6 +114,7 @@ export default function App() {
   const [foodLastUsed, setFoodLastUsed] = useState<Record<string, number>>(loadFoodLastUsed);
   const [dailyExercises, setDailyExercises] =
     useState<Record<string, DailyExercise>>(loadDailyExercises);
+  const [cheatDays, setCheatDays] = useState<Record<string, boolean>>(loadCheatDays);
   const [logs, setLogs] = useState<FoodLogEntry[]>(loadLogs);
   const [aiSettings, setAISettings] = useState<AISettings>(loadAISettings);
   const [consultMessages, setConsultMessages] = useState<ConsultMessage[]>(loadConsultMessages);
@@ -129,10 +136,15 @@ export default function App() {
   }, []);
 
   const todayExercise = dailyExercises[selectedDate] ?? DEFAULT_EXERCISE;
+  const isTodayCheatDay = Boolean(cheatDays[selectedDate]);
+  const cheatCountdown = useMemo(
+    () => getCheatDayCountdown(selectedDate, cheatDays, profile.cheatDayIntervalDays ?? 7),
+    [selectedDate, cheatDays, profile.cheatDayIntervalDays]
+  );
   const monthlyReminder = useMemo(() => getMonthlyReminderInfo(todayDate), [todayDate]);
   const yesterdayRecap = useMemo(
-    () => buildYesterdayRecap(todayDate, logs, dailyExercises, profile),
-    [todayDate, logs, dailyExercises, profile]
+    () => buildYesterdayRecap(todayDate, logs, dailyExercises, profile, cheatDays),
+    [todayDate, logs, dailyExercises, profile, cheatDays]
   );
 
   const targets = useMemo(
@@ -146,8 +158,8 @@ export default function App() {
   }, [logs, selectedDate]);
 
   const calorieStatus = useMemo(
-    () => getCalorieStatusLevel(selectedDayTotalCalories, targets.nutrients.calories),
-    [selectedDayTotalCalories, targets.nutrients.calories]
+    () => getCalorieStatusLevel(selectedDayTotalCalories, targets.nutrients.calories, isTodayCheatDay),
+    [selectedDayTotalCalories, targets.nutrients.calories, isTodayCheatDay]
   );
 
   const statusBanner = useMemo(
@@ -199,6 +211,19 @@ export default function App() {
     setDailyExercises((prev) => {
       const next = { ...prev, [selectedDate]: nextExercise };
       saveDailyExercises(next);
+      return next;
+    });
+  };
+
+  const handleToggleCheatDay = (enabled: boolean) => {
+    setCheatDays((prev) => {
+      const next = { ...prev };
+      if (enabled) {
+        next[selectedDate] = true;
+      } else {
+        delete next[selectedDate];
+      }
+      saveCheatDays(next);
       return next;
     });
   };
@@ -319,6 +344,7 @@ export default function App() {
     setHiddenPresets(loadHiddenPresets());
     setFoodLastUsed(loadFoodLastUsed());
     setDailyExercises(loadDailyExercises());
+    setCheatDays(loadCheatDays());
     setLogs(loadLogs());
   };
 
@@ -384,6 +410,9 @@ export default function App() {
             onChangeDate={setSelectedDate}
             exercise={todayExercise}
             onUpdateExercise={handleUpdateExercise}
+            cheatDays={cheatDays}
+            cheatCountdown={cheatCountdown}
+            onToggleCheatDay={handleToggleCheatDay}
             logs={logs}
             targets={targets}
             calorieStatus={calorieStatus}
@@ -424,6 +453,7 @@ export default function App() {
             selectedDate={selectedDate}
             logs={logs}
             dailyExercises={dailyExercises}
+            cheatDays={cheatDays}
             profile={profile}
             allFoods={allFoods}
             presetNutrientKey={statsNav.nutrientKey}
@@ -438,6 +468,7 @@ export default function App() {
             todayDate={todayDate}
             logs={logs}
             dailyExercises={dailyExercises}
+            cheatDays={cheatDays}
             profile={profile}
             aiSettings={aiSettings}
             onGoToSettings={() => setActiveTab('settings')}
@@ -449,6 +480,7 @@ export default function App() {
             selectedDate={selectedDate}
             profile={profile}
             dailyExercises={dailyExercises}
+            cheatDays={cheatDays}
             logs={logs}
             allFoods={allFoods}
             aiSettings={aiSettings}

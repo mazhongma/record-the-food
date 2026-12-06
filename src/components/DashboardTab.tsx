@@ -10,12 +10,13 @@ import {
   ChevronUp,
   Dumbbell,
   Edit3,
+  PartyPopper,
   Plus,
   Sparkles,
   Trash2,
   X
 } from 'lucide-react';
-import type { CalorieStatusLevel } from '../data/statusMessages';
+import type { CalorieStatusLevel, CheatDayCountdown } from '../data/statusMessages';
 import type {
   DailyExercise,
   DailyTargets,
@@ -43,6 +44,9 @@ interface DashboardTabProps {
   onChangeDate: (date: string) => void;
   exercise: DailyExercise;
   onUpdateExercise: (next: DailyExercise) => void;
+  cheatDays: Record<string, boolean>;
+  cheatCountdown: CheatDayCountdown;
+  onToggleCheatDay: (enabled: boolean) => void;
   logs: FoodLogEntry[];
   targets: DailyTargets;
   calorieStatus: CalorieStatusLevel;
@@ -132,6 +136,9 @@ export function DashboardTab({
   onChangeDate,
   exercise,
   onUpdateExercise,
+  cheatDays,
+  cheatCountdown,
+  onToggleCheatDay,
   logs,
   targets,
   calorieStatus,
@@ -277,6 +284,7 @@ export function DashboardTab({
                 d === selectedDate ? 'selected' : '',
                 d === todayStr ? 'is-today' : '',
                 datesWithLogs.has(d) ? 'has-log' : '',
+                cheatDays[d] ? 'is-cheat' : '',
                 d > todayStr ? 'is-future' : ''
               ]
                 .filter(Boolean)
@@ -305,7 +313,10 @@ export function DashboardTab({
       <section className="card" style={{ padding: '14px 15px' }}>
         <div className="card-header" style={{ marginBottom: 8 }}>
           <span className="section-label">今日热量预算 · 已达 {pct}%</span>
-          {targets.isCustomOverride && <span className="tag tag-custom">已按微调目标</span>}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {cheatCountdown.isCheatDay && <span className="tag tag-cheat">放纵餐日</span>}
+            {targets.isCustomOverride && <span className="tag tag-custom">已按微调目标</span>}
+          </div>
         </div>
 
         <div className={`status-banner status-${calorieStatus}`} style={{ padding: '8px 10px', fontSize: 12.5 }}>
@@ -315,6 +326,25 @@ export function DashboardTab({
             {statusBanner.text}
           </div>
         </div>
+
+        {cheatCountdown.enabled && !cheatCountdown.isCheatDay && (
+          <div className="cheat-countdown-bar">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <PartyPopper size={14} color="#6b4ec7" />
+              <span>{cheatCountdown.message}</span>
+            </span>
+            {cheatCountdown.canCheatToday && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ minHeight: 28, padding: '2px 10px', fontSize: 11.5 }}
+                onClick={() => onToggleCheatDay(true)}
+              >
+                设为放纵日
+              </button>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
@@ -546,6 +576,31 @@ export function DashboardTab({
             </div>
           </div>
         )}
+      </section>
+
+      {/* 今日放纵餐开关卡片 */}
+      <section className="card">
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+            <span className={`icon-chip ${cheatCountdown.isCheatDay ? 'cheat' : ''}`}>
+              <PartyPopper size={17} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div className="card-title">今日放纵餐</div>
+              <div className="muted-text">{cheatCountdown.message}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cheatCountdown.isCheatDay}
+            aria-label="今天是否设为放纵餐"
+            className={`switch ${cheatCountdown.isCheatDay ? 'on' : ''}`}
+            onClick={() => onToggleCheatDay(!cheatCountdown.isCheatDay)}
+          >
+            <span className="switch-knob" />
+          </button>
+        </div>
       </section>
 
       {/* 完整模式微营养素 */}

@@ -29,6 +29,7 @@ import type {
   NutrientValues
 } from '../types/nutrition';
 import {
+  FOOD_CATEGORY_LIST,
   compressImageFile,
   recognizeFoodFromImage,
   refineFoodRecognition
@@ -59,6 +60,7 @@ interface EditableAIItem {
   localId: string;
   checked: boolean;
   name: string;
+  category: FoodCategory;
   baseGrams: number;
   currentGrams: number;
   baseNutrients: NutrientValues;
@@ -73,6 +75,7 @@ const CATEGORIES: ('全部' | '我的自定义' | FoodCategory)[] = [
   '主食',
   '肉蛋奶',
   '蔬果',
+  '豆制品',
   '坚果油脂',
   '补剂饮品',
   '家常菜',
@@ -210,6 +213,7 @@ export function LogMealTab({
           localId: `${Date.now()}-${idx}`,
           checked: true,
           name: item.name,
+          category: item.category,
           baseGrams: item.estimatedGrams,
           currentGrams: item.estimatedGrams,
           baseNutrients: item.nutrients,
@@ -238,6 +242,7 @@ export function LogMealTab({
         const scaled = getScaledAINutrients(item);
         return {
           name: item.name,
+          category: item.category,
           grams: item.currentGrams,
           calories: Math.round(scaled.calories),
           protein: scaled.protein,
@@ -257,6 +262,7 @@ export function LogMealTab({
           localId: `${Date.now()}-r-${idx}`,
           checked: true,
           name: item.name,
+          category: item.category,
           baseGrams: item.estimatedGrams,
           currentGrams: item.estimatedGrams,
           baseNutrients: item.nutrients,
@@ -285,7 +291,7 @@ export function LogMealTab({
     onSaveFoodItem({
       id: foodId,
       name: item.name.trim() || '识别食物',
-      category: '家常菜',
+      category: item.category || '其他',
       isCustom: true,
       servingLabel: item.servingLabel || '份',
       gramsPerServing: Math.max(1, item.currentGrams || 100),
@@ -611,6 +617,30 @@ export function LogMealTab({
 
                     <div className="row-2" style={{ alignItems: 'center' }}>
                       <div className="field">
+                        <span className="field-label">食物分类（AI 自动识别，可改）</span>
+                        <select
+                          className="select"
+                          style={{ padding: '8px 10px' }}
+                          value={item.category}
+                          disabled={Boolean(item.savedFoodId)}
+                          onChange={(e) =>
+                            setAiItems((prev) =>
+                              prev.map((row) =>
+                                row.localId === item.localId
+                                  ? { ...row, category: e.target.value as FoodCategory }
+                                  : row
+                              )
+                            )
+                          }
+                        >
+                          {FOOD_CATEGORY_LIST.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
                         <span className="field-label">估算重量（克 g，可手动微调）</span>
                         <NumericInput
                           min={1}
@@ -626,12 +656,13 @@ export function LogMealTab({
                           }}
                         />
                       </div>
-                      <div style={{ fontSize: 13 }}>
-                        <div style={{ fontWeight: 700 }}>{Math.round(scaled.calories)} kcal</div>
-                        <div className="muted-text">
-                          蛋 {scaled.protein}g · 碳 {scaled.carbs}g · 脂 {scaled.fat}g
-                        </div>
-                      </div>
+                    </div>
+
+                    <div style={{ fontSize: 13 }}>
+                      <strong>{Math.round(scaled.calories)} kcal</strong>
+                      <span className="muted-text" style={{ marginLeft: 8 }}>
+                        蛋 {scaled.protein}g · 碳 {scaled.carbs}g · 脂 {scaled.fat}g
+                      </span>
                     </div>
 
                     {item.confidenceNote && (

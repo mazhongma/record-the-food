@@ -14,6 +14,7 @@ const KEYS = {
   hiddenPresets: 'fitbite_v1_hidden_presets',
   foodLastUsed: 'fitbite_v1_food_last_used',
   dailyExercises: 'fitbite_v1_daily_exercises',
+  cheatDays: 'fitbite_v1_cheat_days',
   logs: 'fitbite_v1_logs',
   aiSettings: 'fitbite_v1_ai_settings',
   consultMessages: 'fitbite_v1_consult_messages',
@@ -30,7 +31,8 @@ export const DEFAULT_PROFILE: UserProfile = {
   weightKg: 70,
   activityLevel: 'light',
   goal: 'cut',
-  nutrientMode: 'simple'
+  nutrientMode: 'simple',
+  cheatDayIntervalDays: 7
 };
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
@@ -108,6 +110,14 @@ export function saveDailyExercises(map: Record<string, DailyExercise>): boolean 
   return writeJson(KEYS.dailyExercises, map);
 }
 
+export function loadCheatDays(): Record<string, boolean> {
+  return readJson<Record<string, boolean>>(KEYS.cheatDays, {});
+}
+
+export function saveCheatDays(map: Record<string, boolean>): boolean {
+  return writeJson(KEYS.cheatDays, map);
+}
+
 export function loadLogs(): FoodLogEntry[] {
   return readJson<FoodLogEntry[]>(KEYS.logs, []);
 }
@@ -174,6 +184,7 @@ export interface BackupPayload {
   hiddenPresets?: string[];
   foodLastUsed?: Record<string, number>;
   dailyExercises?: Record<string, DailyExercise>;
+  cheatDays?: Record<string, boolean>;
   logs: FoodLogEntry[];
 }
 
@@ -187,6 +198,7 @@ export function exportAllData(): string {
     hiddenPresets: loadHiddenPresets(),
     foodLastUsed: loadFoodLastUsed(),
     dailyExercises: loadDailyExercises(),
+    cheatDays: loadCheatDays(),
     logs: loadLogs()
   };
   return JSON.stringify(payload, null, 2);
@@ -217,6 +229,9 @@ export function importAllData(jsonStr: string): BackupPayload {
   }
   if (parsed.dailyExercises && typeof parsed.dailyExercises === 'object') {
     saveDailyExercises(parsed.dailyExercises);
+  }
+  if (parsed.cheatDays && typeof parsed.cheatDays === 'object') {
+    saveCheatDays(parsed.cheatDays);
   }
   return parsed as BackupPayload;
 }

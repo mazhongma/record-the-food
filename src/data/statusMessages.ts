@@ -1,4 +1,4 @@
-export type CalorieStatusLevel = 'green' | 'yellow' | 'red';
+export type CalorieStatusLevel = 'green' | 'yellow' | 'red' | 'cheat';
 
 /**
  * 30 条正常状态（<= 70% 目标热量）的随机鼓励语，每次打开 App 随机抽取一条
@@ -58,7 +58,22 @@ export const RED_ALERTS: string[] = [
   '热量进度变红啦，今天先收口吧，一两天的波动不影响整体进步。'
 ];
 
-export function getCalorieStatusLevel(consumed: number, target: number): CalorieStatusLevel {
+/**
+ * 放纵餐日专属文案（免除红色超标焦虑）
+ */
+export const CHEAT_DAY_MESSAGES: string[] = [
+  '今天是放纵餐日，开心享受喜欢的美食，明天恢复正常节奏就好。',
+  '适当放松也是长期坚持的一部分，今天吃得满足最重要。',
+  '放纵餐日不触发超标红灯，照常记个大概方便复盘，别有心理负担。',
+  '好好吃一顿犒劳自律的自己，喝足水、明天继续稳步推进。'
+];
+
+export function getCalorieStatusLevel(
+  consumed: number,
+  target: number,
+  isCheatDay = false
+): CalorieStatusLevel {
+  if (isCheatDay) return 'cheat';
   if (target <= 0) return 'green';
   const ratio = consumed / target;
   if (ratio > 1) return 'red';
@@ -71,6 +86,12 @@ export function pickStatusMessage(
   seed: number
 ): { title: string; text: string } {
   const safeSeed = Math.abs(Math.floor(seed));
+  if (level === 'cheat') {
+    return {
+      title: '今日放纵餐',
+      text: CHEAT_DAY_MESSAGES[safeSeed % CHEAT_DAY_MESSAGES.length]
+    };
+  }
   if (level === 'red') {
     return {
       title: '热量已超目标',
@@ -86,5 +107,99 @@ export function pickStatusMessage(
   return {
     title: '状态良好',
     text: GREEN_ENCOURAGEMENTS[safeSeed % GREEN_ENCOURAGEMENTS.length]
+  };
+}
+
+export interface CheatDayCountdown {
+  enabled: boolean;
+  intervalDays: number;
+  isCheatDay: boolean;
+  lastCheatDate: string | null;
+  daysSinceLastCheat: number | null;
+  daysRemaining: number;
+  canCheatToday: boolean;
+  message: string;
+}
+
+function diffDaysBetween(earlierStr: string, laterStr: string): number {
+  const [y1, m1, d1] = earlierStr.split('-').map(Number);
+  const [y2, m2, d2] = laterStr.split('-').map(Number);
+  const t1 = Date.UTC(y1, (m1 || 1) - 1, d1 || 1);
+  const t2 = Date.UTC(y2, (m2 || 1) - 1, d2 || 1);
+  return Math.round((t2 - t1) / 86400000);
+}
+
+/**
+ * 计算距离下一次可吃放纵餐还剩几天（基于 selectedDate 之前的最近一次放纵餐）
+ */
+export function getCheatDayCountdown(
+  selectedDate: string,
+  cheatDays: Record<string, boolean>,
+  intervalDays = 7
+): CheatDayCountdown {
+  const safeInterval = Math.max(0, Math.round(intervalDays));
+  const isCheatDay = Boolean(cheatDays[selectedDate]);
+
+  // 找 selectedDate 之前最近一次放纵餐（如果今天本身不是放纵餐，看历史；如果今天也是放纵餐，记录今天之前最近一次方便展示）
+  const previousCheatDates = Object.keys(cheatDays)
+    .filter((d) => cheatDays[d] && d < selectedDate)
+    .sort();
+  const lastCheatDate =
+    previousCheatDates.length > 0 ? previousCheatDates[previousCheatDates.length - 1] : null;
+
+  if (safeInterval === 0) {
+    return {
+      enabled: false,
+      intervalDays: 0,
+      isCheatDay,
+      lastCheatDate,
+      daysSinceLastCheat: lastCheatDate ? diffDaysBetween(lastCheatDate, selectedDate) : null,
+      daysRemaining: 0,
+      canCheatToday: false,
+      message: isCheatDay ? '今日已设为放纵餐日' : '放纵餐倒计时已关闭'
+    };
+  }
+
+  if (isCheatDay) {
+    return {
+      enabled: true,
+      intervalDays: safeInterval,
+      isCheatDay: true,
+      lastCheatDate,
+      daysSinceLastCheat: 0,
+      daysRemaining: 0,
+      canCheatToday: true,
+      message: `今日为放纵餐日，放心享受美食（周期：每 ${safeInterval} 天 1 次）`
+    };
+  }
+
+  if (!lastCheatDate) {
+    return {
+      enabled: true,
+      intervalDays: safeInterval,
+      isCheatDay: false,
+      lastCheatDate: null,
+      daysSinceLastCheat: null,
+      daysRemaining: 0,
+      canCheatToday: true,
+      message: `还没有记录过放纵餐，按每 ${safeInterval} 天一次的节奏，需要放松时可随时开启`
+    };
+  }
+
+  const daysSince = Math.max(0, diffDaysBetween(lastCheatDate, selectedDate));
+  const daysRemaining = Math.max(0, safeInterval - daysSince);
+  const canCheatToday = daysRemaining === 0;
+
+  return {
+    enabled: true,
+    intervalDays: safeInterval,
+    isCheatDay: false,
+    lastCheatDate,
+    daysSinceLastCheat: daysSince,
+    daysRemaining,
+    canCheatToday,
+    message: canCheatToday
+      ? `距离上次放纵餐已满 ${daysSince} 天，今天可以安排一顿放纵餐啦`
+      : `距下次放纵餐还有 ${daysRemaining} 天，再坚持坚持（上次 ${lastCheatDate.slice(5)}）`
   };
 }

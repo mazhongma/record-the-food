@@ -160,7 +160,15 @@ export function seedDemoData(): void {
       weightKg: 70,
       activityLevel: 'light',
       goal: 'cut',
-      nutrientMode: 'full'
+      nutrientMode: 'full',
+      cheatDayIntervalDays: 7
+    })
+  );
+  // 3 天前标记为一次放纵餐日（默认 7 天周期下，今天将显示“距下次放纵餐还有 4 天，再坚持坚持”）
+  localStorage.setItem(
+    'fitbite_v1_cheat_days',
+    JSON.stringify({
+      [shiftDateStr(today, -3)]: true
     })
   );
   localStorage.setItem('fitbite_v1_custom_foods', JSON.stringify([CUSTOM_EGG]));

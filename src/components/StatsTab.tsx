@@ -14,6 +14,7 @@ interface StatsTabProps {
   selectedDate: string;
   logs: FoodLogEntry[];
   dailyExercises: Record<string, DailyExercise>;
+  cheatDays?: Record<string, boolean>;
   profile: UserProfile;
   allFoods: FoodItem[];
   presetNutrientKey?: NutrientKey;
@@ -87,6 +88,7 @@ export function StatsTab({
   selectedDate,
   logs,
   dailyExercises,
+  cheatDays = {},
   profile,
   allFoods,
   presetNutrientKey,
@@ -95,6 +97,7 @@ export function StatsTab({
 }: StatsTabProps) {
   const [daysCount, setDaysCount] = useState<1 | 7 | 30>(presetDaysCount ?? 7);
   const [nutrientKey, setNutrientKey] = useState<NutrientKey>(presetNutrientKey ?? 'protein');
+  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(false);
   const [activeSliceId, setActiveSliceId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -114,9 +117,21 @@ export function StatsTab({
         logs,
         dailyExercises,
         profile,
-        allFoods
+        allFoods,
+        cheatDays,
+        excludeCheatDays
       }),
-    [selectedDate, daysCount, nutrientKey, logs, dailyExercises, profile, allFoods]
+    [
+      selectedDate,
+      daysCount,
+      nutrientKey,
+      logs,
+      dailyExercises,
+      profile,
+      allFoods,
+      cheatDays,
+      excludeCheatDays
+    ]
   );
 
   // 生成圆盘切片（最多 8 个独立食物切片 + 超出合并为“其他食物”；若未达推荐量则补灰色的剩余缺口切片）
@@ -216,6 +231,18 @@ export function StatsTab({
             </button>
           ))}
         </div>
+
+        <label className="cheat-filter-toggle">
+          <span>剔除放纵日（只统计平时饮食与推荐量）</span>
+          <input
+            type="checkbox"
+            checked={excludeCheatDays}
+            onChange={(e) => {
+              setExcludeCheatDays(e.target.checked);
+              setActiveSliceId(null);
+            }}
+          />
+        </label>
 
         {/* 营养素选择：常用快选 + 全部 18 种下拉切换 */}
         <div className="chip-scroll">

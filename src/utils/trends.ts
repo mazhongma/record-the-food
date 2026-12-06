@@ -25,6 +25,7 @@ export interface DailyTrendPoint {
   exerciseBurn: number;
   exerciseMinutes: number;
   hasLogs: boolean;
+  isCheatDay: boolean;
 }
 
 export interface MonthlyReminderInfo {
@@ -40,6 +41,7 @@ export interface MonthStatsSummary {
   month: string;
   daysInMonth: number;
   loggedDays: number;
+  cheatDaysCount: number;
   totalEntries: number;
   avgCalories: number;
   avgProtein: number;
@@ -109,7 +111,8 @@ export function buildDailySeries(
   daysCount: number,
   logs: FoodLogEntry[],
   dailyExercises: Record<string, DailyExercise>,
-  profile: UserProfile
+  profile: UserProfile,
+  cheatDays: Record<string, boolean> = {}
 ): DailyTrendPoint[] {
   const logsByDate = new Map<string, FoodLogEntry[]>();
   for (const entry of logs) {
@@ -138,7 +141,8 @@ export function buildDailySeries(
       targetCalories: targets.nutrients.calories,
       exerciseBurn: targets.exerciseBurn,
       exerciseMinutes: exercise?.exercised ? exercise.durationMinutes : 0,
-      hasLogs: dayLogs.length > 0
+      hasLogs: dayLogs.length > 0,
+      isCheatDay: Boolean(cheatDays[date])
     });
   }
   return points;
@@ -162,13 +166,15 @@ export function buildYesterdayRecap(
   todayDate: string,
   logs: FoodLogEntry[],
   dailyExercises: Record<string, DailyExercise>,
-  profile: UserProfile
+  profile: UserProfile,
+  cheatDays: Record<string, boolean> = {}
 ): YesterdayRecap {
   const yesterday = shiftDateStr(todayDate, -1);
   const yLogs = logs.filter((l) => l.date === yesterday);
   const yExercise = dailyExercises[yesterday];
   const yTargets = calculateDailyTargets(profile, yExercise);
   const yTotal = sumNutrients(yLogs.map((l) => l.nutrients));
+  const wasCheatDay = Boolean(cheatDays[yesterday]);
 
   const calories = Math.round(yTotal.calories);
   const targetCalories = yTargets.nutrients.calories;
@@ -189,14 +195,20 @@ export function buildYesterdayRecap(
       targetProtein,
       exerciseMinutes: 0,
       exerciseBurn: 0,
-      headline: `昨日（${yesterday.slice(5)}）暂无饮食与运动记录`,
-      detail: '新的一天开始啦，记得按餐记录，趋势图会越来越准。'
+      headline: wasCheatDay
+        ? `昨日（${yesterday.slice(5)}）为放纵餐日`
+        : `昨日（${yesterday.slice(5)}）暂无饮食与运动记录`,
+      detail: wasCheatDay
+        ? '昨天放纵休息过啦，今天回到日常饮食节奏就好。'
+        : '新的一天开始啦，记得按餐记录，趋势图会越来越准。'
     };
   }
 
   const diff = calories - targetCalories;
   let calComment = '';
-  if (diff > 100) {
+  if (wasCheatDay) {
+    calComment = `昨日为放纵餐日（共摄入 ${calories} kcal）`;
+  } else if (diff > 100) {
     calComment = `热量超出目标 ${diff} kcal`;
   } else if (caloriePct < 65) {
     calComment = `热量偏低（仅达目标 ${caloriePct}%）`;
@@ -230,7 +242,9 @@ export function buildMonthStats(
   monthStr: string,
   logs: FoodLogEntry[],
   dailyExercises: Record<string, DailyExercise>,
-  profile: UserProfile
+  profile: UserProfile,
+  cheatDays: Record<string, boolean> = {},
+  excludeCheatDays = false
 ): MonthStatsSummary {
   const [y, m] = monthStr.split('-').map(Number);
   const year = y || new Date().getFullYear();
@@ -238,15 +252,19 @@ export function buildMonthStats(
   const daysInMonth = getDaysInMonth(year, month);
   const endDate = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
 
-  const dailyRows = buildDailySeries(endDate, daysInMonth, logs, dailyExercises, profile);
-  const monthLogs = logs.filter((item) => item.date.startsWith(monthStr));
-  const loggedRows = dailyRows.filter((r) => r.hasLogs);
+  const dailyRows = buildDailySeries(endDate, daysInMonth, logs, dailyExercises, profile, cheatDays);
+  const cheatDaysCount = dailyRows.filter((r) => r.isCheatDay).length;
+  const monthLogs = logs.filter(
+    (item) => item.date.startsWith(monthStr) && !(excludeCheatDays && cheatDays[item.date])
+  );
+  const loggedRows = dailyRows.filter((r) => r.hasLogs && !(excludeCheatDays && r.isCheatDay));
   const loggedDays = loggedRows.length;
   const divisor = Math.max(1, loggedDays);
 
   const monthTotals = sumNutrients(monthLogs.map((l) => l.nutrients));
+  const targetRows = excludeCheatDays ? dailyRows.filter((r) => !r.isCheatDay) : dailyRows;
   const avgTargetCalories = Math.round(
-    dailyRows.reduce((acc, r) => acc + r.targetCalories, 0) / daysInMonth
+    targetRows.reduce((acc, r) => acc + r.targetCalories, 0) / Math.max(1, targetRows.length)
   );
 
   let exerciseDays = 0;
@@ -278,6 +296,7 @@ export function buildMonthStats(
     month: monthStr,
     daysInMonth,
     loggedDays,
+    cheatDaysCount,
     totalEntries: monthLogs.length,
     avgCalories: loggedDays ? Math.round(monthTotals.calories / divisor) : 0,
     avgProtein: loggedDays ? Math.round((monthTotals.protein / divisor) * 10) / 10 : 0,
@@ -335,9 +354,20 @@ export function buildNutrientPieStats(params: {
   dailyExercises: Record<string, DailyExercise>;
   profile: UserProfile;
   allFoods?: FoodItem[];
+  cheatDays?: Record<string, boolean>;
+  excludeCheatDays?: boolean;
 }): NutrientPieStats {
-  const { endDateStr, daysCount, nutrientKey, logs, dailyExercises, profile, allFoods = [] } =
-    params;
+  const {
+    endDateStr,
+    daysCount,
+    nutrientKey,
+    logs,
+    dailyExercises,
+    profile,
+    allFoods = [],
+    cheatDays = {},
+    excludeCheatDays = false
+  } = params;
 
   const meta = NUTRIENT_METADATA.find((m) => m.key === nutrientKey)!;
   const decimals = meta.decimals;
@@ -352,6 +382,7 @@ export function buildNutrientPieStats(params: {
 
   for (let i = 0; i < daysCount; i++) {
     const date = shiftDateStr(endDateStr, -i);
+    if (excludeCheatDays && cheatDays[date]) continue;
     validDates.add(date);
     const targets = calculateDailyTargets(profile, dailyExercises[date]);
     totalRecommendedRaw += targets.nutrients[nutrientKey] || 0;

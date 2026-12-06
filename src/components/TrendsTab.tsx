@@ -31,6 +31,7 @@ interface TrendsTabProps {
   todayDate: string;
   logs: FoodLogEntry[];
   dailyExercises: Record<string, DailyExercise>;
+  cheatDays?: Record<string, boolean>;
   profile: UserProfile;
   aiSettings: AISettings;
   onGoToSettings: () => void;
@@ -51,12 +52,14 @@ export function TrendsTab({
   todayDate,
   logs,
   dailyExercises,
+  cheatDays = {},
   profile,
   aiSettings,
   onGoToSettings
 }: TrendsTabProps) {
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const [metric, setMetric] = useState<ChartMetric>('calories');
+  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(false);
   const [activeIdx, setActiveIdx] = useState<number>(6);
 
   const reminder = useMemo(() => getMonthlyReminderInfo(todayDate), [todayDate]);
@@ -67,18 +70,29 @@ export function TrendsTab({
   const [mdError, setMdError] = useState('');
   const [mdToast, setMdToast] = useState('');
 
+  const rawSeries = useMemo(
+    () => buildDailySeries(selectedDate, rangeDays, logs, dailyExercises, profile, cheatDays),
+    [selectedDate, rangeDays, logs, dailyExercises, profile, cheatDays]
+  );
+
+  const cheatCountInRange = useMemo(
+    () => rawSeries.filter((p) => p.isCheatDay).length,
+    [rawSeries]
+  );
+
   const series = useMemo(
-    () => buildDailySeries(selectedDate, rangeDays, logs, dailyExercises, profile),
-    [selectedDate, rangeDays, logs, dailyExercises, profile]
+    () => (excludeCheatDays ? rawSeries.filter((p) => !p.isCheatDay) : rawSeries),
+    [rawSeries, excludeCheatDays]
   );
 
   useEffect(() => {
-    setActiveIdx(series.length - 1);
-  }, [rangeDays, selectedDate, series.length]);
+    setActiveIdx(Math.max(0, series.length - 1));
+  }, [rangeDays, selectedDate, excludeCheatDays, series.length]);
 
   const monthStats = useMemo(
-    () => buildMonthStats(summaryMonth, logs, dailyExercises, profile),
-    [summaryMonth, logs, dailyExercises, profile]
+    () =>
+      buildMonthStats(summaryMonth, logs, dailyExercises, profile, cheatDays, excludeCheatDays),
+    [summaryMonth, logs, dailyExercises, profile, cheatDays, excludeCheatDays]
   );
 
   const periodStats = useMemo(() => {
@@ -248,7 +262,25 @@ export function TrendsTab({
               每日总消耗 TDEE (kcal)
             </span>
           )}
+          {cheatCountInRange > 0 && !excludeCheatDays && (
+            <span>
+              <span className="legend-dot" style={{ background: '#7c62c9' }} />
+              放纵餐日
+            </span>
+          )}
         </div>
+
+        <label className="cheat-filter-toggle">
+          <span>
+            剔除放纵日（只看平时自律期曲线、均值与月报
+            {cheatCountInRange > 0 ? `，当前区间含 ${cheatCountInRange} 个放纵日` : ''}）
+          </span>
+          <input
+            type="checkbox"
+            checked={excludeCheatDays}
+            onChange={(e) => setExcludeCheatDays(e.target.checked)}
+          />
+        </label>
 
         <div className="chart-wrap">
           <svg viewBox={`0 0 ${svgW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
@@ -317,10 +349,16 @@ export function TrendsTab({
                   <circle
                     cx={pt.x}
                     cy={pt.y}
-                    r={isSelected ? 5.2 : rangeDays === 7 ? 3.8 : 2.6}
-                    fill={isSelected ? '#ffffff' : metricMeta.color}
-                    stroke={metricMeta.color}
-                    strokeWidth={isSelected ? 2.5 : 1}
+                    r={isSelected ? 5.4 : series[idx].isCheatDay ? 4.4 : rangeDays === 7 ? 3.8 : 2.6}
+                    fill={
+                      isSelected
+                        ? '#ffffff'
+                        : series[idx].isCheatDay
+                          ? '#7c62c9'
+                          : metricMeta.color
+                    }
+                    stroke={series[idx].isCheatDay ? '#7c62c9' : metricMeta.color}
+                    strokeWidth={isSelected || series[idx].isCheatDay ? 2.4 : 1}
                     style={{ cursor: 'pointer' }}
                     onClick={() => setActiveIdx(idx)}
                   />
@@ -352,7 +390,11 @@ export function TrendsTab({
             }}
           >
             <div style={{ fontWeight: 700, fontSize: 13 }}>
-              {activePoint.date}（点曲线圆点可切换查看当天）
+              {activePoint.date}{' '}
+              {activePoint.isCheatDay && <span className="tag tag-cheat">放纵餐日</span>}{' '}
+              <span className="muted-text" style={{ fontWeight: 400 }}>
+                （点曲线圆点可切换查看当天）
+              </span>
             </div>
             <div>
               摄入 <strong>{activePoint.calories}</strong> kcal · 总消耗{' '}

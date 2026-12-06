@@ -217,6 +217,26 @@ export function ProfileSettingsTab({
           </select>
         </div>
 
+        <div className="field">
+          <label className="field-label">放纵餐周期提醒</label>
+          <select
+            className="select"
+            value={profile.cheatDayIntervalDays ?? 7}
+            onChange={(e) =>
+              onUpdateProfile({
+                ...profile,
+                cheatDayIntervalDays: Number(e.target.value)
+              })
+            }
+          >
+            <option value={5}>每 5 天 1 次（较宽松）</option>
+            <option value={7}>每 7 天 1 次（推荐，每周 1 天）</option>
+            <option value={10}>每 10 天 1 次（减脂冲刺）</option>
+            <option value={14}>每 14 天 1 次（严格自律）</option>
+            <option value={0}>关闭放纵餐倒计时提醒</option>
+          </select>
+        </div>
+
         <div className="alert alert-info">
           <div>
             <strong>当前生效每日目标：</strong>

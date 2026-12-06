@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   ClipboardCheck,
@@ -35,6 +35,7 @@ interface AIConsultTabProps {
   selectedDate: string;
   profile: UserProfile;
   dailyExercises: Record<string, DailyExercise>;
+  cheatDays?: Record<string, boolean>;
   logs: FoodLogEntry[];
   allFoods: FoodItem[];
   aiSettings: AISettings;
@@ -54,6 +55,7 @@ export function AIConsultTab({
   selectedDate,
   profile,
   dailyExercises,
+  cheatDays = {},
   logs,
   allFoods,
   aiSettings,
@@ -73,6 +75,22 @@ export function AIConsultTab({
 
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const chatListRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef<boolean>(true);
+
+  const scrollChatToBottom = () => {
+    const el = chatListRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+
+  // 打开页面、发送提问、流式输出以及输出完成切换气泡时，只要用户未主动上滑翻阅历史，始终保持定位在最新消息底部
+  useLayoutEffect(() => {
+    if (stickToBottomRef.current) {
+      scrollChatToBottom();
+    }
+  }, [messages.length, loading, streamingText]);
 
   const activeChatModel = getActiveChatModel(aiSettings);
 
@@ -82,10 +100,11 @@ export function AIConsultTab({
         selectedDate,
         profile,
         dailyExercises,
+        cheatDays,
         logs,
         allFoods
       }),
-    [selectedDate, profile, dailyExercises, logs, allFoods]
+    [selectedDate, profile, dailyExercises, cheatDays, logs, allFoods]
   );
 
   const handleStop = () => {
@@ -99,6 +118,7 @@ export function AIConsultTab({
     setErrorMsg('');
     setTemplateToast('');
     setStreamingText('');
+    stickToBottomRef.current = true;
     const userMsg: ConsultMessage = {
       id: `msg-u-${Date.now()}`,
       role: 'user',
@@ -343,7 +363,14 @@ export function AIConsultTab({
             点上方「一键填入今日总结」可把预设填进输入框修改后再发，也可以直接提问。
           </div>
         ) : (
-          <div className="chat-list">
+          <div
+            ref={chatListRef}
+            className="chat-list"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
+          >
             {messages.map((msg) => (
               <div
                 key={msg.id}
