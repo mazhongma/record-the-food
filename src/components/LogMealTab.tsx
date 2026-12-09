@@ -8,16 +8,19 @@ import {
   Coffee,
   ImagePlus,
   Loader2,
+  MessageSquareText,
   Moon,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scale,
   Search,
   SlidersHorizontal,
   Sparkles,
   Sun,
   Sunrise,
+  Trash2,
   Utensils,
   X
 } from 'lucide-react';
@@ -34,6 +37,7 @@ import type {
 import {
   compressImageFile,
   recognizeFoodFromImage,
+  recognizeFoodFromText,
   refineFoodRecognition
 } from '../services/aiVision';
 import {
@@ -47,6 +51,15 @@ import {
 import { FoodEditorCard } from './FoodEditorCard';
 import { NumericInput } from './NumericInput';
 
+export interface LogAIActivityState {
+  loading: boolean;
+  ready: boolean;
+  hasDraft: boolean;
+  mode: 'photo' | 'text';
+  itemCount: number;
+  mealLabel: string;
+}
+
 interface LogMealTabProps {
   selectedDate: string;
   allFoods: FoodItem[];
@@ -56,6 +69,7 @@ interface LogMealTabProps {
   aiSettings: AISettings;
   onAddLogs: (entries: FoodLogEntry[]) => void;
   onSaveFoodItem: (item: FoodItem) => void;
+  onAIStatusChange?: (status: LogAIActivityState) => void;
   onGoToSettings: () => void;
   onGoToDashboard: () => void;
 }
@@ -99,6 +113,7 @@ export function LogMealTab({
   aiSettings,
   onAddLogs,
   onSaveFoodItem,
+  onAIStatusChange,
   onGoToSettings,
   onGoToDashboard
 }: LogMealTabProps) {
@@ -107,12 +122,15 @@ export function LogMealTab({
   const [mealType, setMealType] = useState<MealType>('lunch');
   const [subMode, setSubMode] = useState<'ai' | 'library'>('library');
 
-  // AI 识图状态
+  // AI 识图 / 文字估重状态
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const [aiInputMode, setAiInputMode] = useState<'photo' | 'text'>('photo');
   const [previewDataUrl, setPreviewDataUrl] = useState('');
   const [thumbDataUrl, setThumbDataUrl] = useState('');
   const [aiHint, setAiHint] = useState('');
+  const [textDescription, setTextDescription] = useState('');
   const [followUpNote, setFollowUpNote] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiRefining, setAiRefining] = useState(false);
@@ -121,6 +139,41 @@ export function LogMealTab({
   const [aiItems, setAiItems] = useState<EditableAIItem[]>([]);
   const [alsoSaveToLibrary, setAlsoSaveToLibrary] = useState(false);
   const [savedToast, setSavedToast] = useState('');
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!onAIStatusChange) return;
+    const loading = aiLoading || aiRefining;
+    const ready = !loading && aiItems.length > 0;
+    const hasDraft =
+      loading ||
+      ready ||
+      Boolean(previewDataUrl) ||
+      Boolean(textDescription.trim());
+    const mealLabel = MEAL_OPTIONS.find((m) => m.value === mealType)?.label ?? '本餐';
+    onAIStatusChange({
+      loading,
+      ready,
+      hasDraft,
+      mode: aiInputMode,
+      itemCount: aiItems.length,
+      mealLabel
+    });
+  }, [
+    onAIStatusChange,
+    aiLoading,
+    aiRefining,
+    aiItems.length,
+    previewDataUrl,
+    textDescription,
+    aiInputMode,
+    mealType
+  ]);
 
   // 食物库选择状态（分两步：先选食物卡片 -> 再进入分量确认页添加到一餐）
   const filterCategories = useMemo<string[]>(
@@ -201,16 +254,61 @@ export function LogMealTab({
     }
   };
 
+  const handleCancelAI = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setAiLoading(false);
+    setAiRefining(false);
+    setAiError('已取消本次 AI 估算');
+  };
+
+  const handleClearAIDraft = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setAiLoading(false);
+    setAiRefining(false);
+    setPreviewDataUrl('');
+    setThumbDataUrl('');
+    setAiHint('');
+    setTextDescription('');
+    setFollowUpNote('');
+    setAiSummary('');
+    setAiItems([]);
+    setAiError('');
+  };
+
   const handleRunAI = async () => {
-    if (!previewDataUrl) {
-      setAiError('请先拍照或选择一张食物照片');
+    if (aiInputMode === 'photo' && !previewDataUrl) {
+      setAiError('请先拍照或选择一张食物照片（或切换到“纯文字描述”）');
       return;
     }
+    if (aiInputMode === 'text' && !textDescription.trim()) {
+      setAiError('请先描述吃了什么食物及大概份量');
+      return;
+    }
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setAiLoading(true);
     setAiError('');
     setSavedToast('');
     try {
-      const res = await recognizeFoodFromImage(previewDataUrl, aiSettings, aiHint, categories);
+      const res =
+        aiInputMode === 'photo'
+          ? await recognizeFoodFromImage(
+              previewDataUrl,
+              aiSettings,
+              aiHint,
+              categories,
+              controller.signal
+            )
+          : await recognizeFoodFromText(
+              textDescription,
+              aiSettings,
+              categories,
+              controller.signal
+            );
       setAiSummary(res.summary);
       setFollowUpNote('');
       setAiItems(
@@ -227,18 +325,26 @@ export function LogMealTab({
         }))
       );
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI 识别出错');
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setAiLoading(false);
     }
   };
 
   const handleRefineAI = async () => {
-    if (!previewDataUrl || aiItems.length === 0) return;
+    if (aiItems.length === 0) return;
     if (!followUpNote.trim()) {
       setAiError('请先填写补充说明（如菜品纠错、实际吃了多少、是否少油等）');
       return;
     }
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setAiRefining(true);
     setAiError('');
     setSavedToast('');
@@ -256,11 +362,12 @@ export function LogMealTab({
         };
       });
       const res = await refineFoodRecognition({
-        imageDataUrl: previewDataUrl,
+        imageDataUrl: aiInputMode === 'photo' && previewDataUrl ? previewDataUrl : undefined,
         previousItems,
         followUpNote,
         settings: aiSettings,
-        categories
+        categories,
+        signal: controller.signal
       });
       setAiSummary(res.summary);
       setAiItems(
@@ -279,8 +386,12 @@ export function LogMealTab({
       setFollowUpNote('');
       setSavedToast('已根据你的补充说明重新完成判断');
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setAiError(err instanceof Error ? err.message : 'AI 重新判断出错');
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setAiRefining(false);
     }
   };
@@ -302,7 +413,7 @@ export function LogMealTab({
       servingLabel: item.servingLabel || '份',
       gramsPerServing: Math.max(1, item.currentGrams || 100),
       per100g,
-      note: '由拍照 AI 识别保存'
+      note: aiInputMode === 'photo' && previewDataUrl ? '由拍照 AI 识别保存' : '由 AI 文字估重保存'
     });
     setAiItems((prev) =>
       prev.map((row) => (row.localId === item.localId ? { ...row, savedFoodId: foodId } : row))
@@ -333,7 +444,7 @@ export function LogMealTab({
         totalGrams: item.currentGrams,
         nutrients: getScaledAINutrients(item),
         aiNotes: item.confidenceNote,
-        imageThumb: thumbDataUrl || undefined,
+        imageThumb: aiInputMode === 'photo' && thumbDataUrl ? thumbDataUrl : undefined,
         createdAt: Date.now() + idx
       };
     });
@@ -347,6 +458,7 @@ export function LogMealTab({
     setPreviewDataUrl('');
     setThumbDataUrl('');
     setAiHint('');
+    setTextDescription('');
     setAiSummary('');
   };
 
@@ -452,8 +564,8 @@ export function LogMealTab({
             setSavedToast('');
           }}
         >
-          <Camera size={16} />
-          拍照 AI 估重
+          <Sparkles size={16} />
+          AI 估重（拍照 / 文字）
         </button>
       </div>
 
@@ -486,9 +598,51 @@ export function LogMealTab({
 
       {subMode === 'ai' ? (
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="seg-tabs" style={{ flex: 1 }}>
+              <button
+                type="button"
+                className={`seg-btn ${aiInputMode === 'photo' ? 'active' : ''}`}
+                disabled={aiLoading || aiRefining}
+                onClick={() => {
+                  setAiInputMode('photo');
+                  setAiError('');
+                }}
+              >
+                <Camera size={15} />
+                拍照 / 相册
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${aiInputMode === 'text' ? 'active' : ''}`}
+                disabled={aiLoading || aiRefining}
+                onClick={() => {
+                  setAiInputMode('text');
+                  setAiError('');
+                }}
+              >
+                <MessageSquareText size={15} />
+                纯文字描述
+              </button>
+            </div>
+            {(previewDataUrl || textDescription.trim() || aiItems.length > 0) &&
+              !aiLoading &&
+              !aiRefining && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleClearAIDraft}
+                  title="清空当前估算内容与结果"
+                >
+                  <RotateCcw size={13} />
+                  清空
+                </button>
+              )}
+          </div>
+
           {!aiSettings.apiKey.trim() && (
             <div className="alert alert-info">
-              <div>还没配置看图大模型的 API Key（推荐智谱 GLM-4V-Flash，有免费额度）。</div>
+              <div>还没配置大模型 API Key（推荐智谱 GLM-4V / GLM-4-Flash，有免费额度）。</div>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -500,69 +654,145 @@ export function LogMealTab({
             </div>
           )}
 
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            style={{ display: 'none' }}
-            onChange={(e) => handleImagePick(e.target.files?.[0])}
-          />
-          <input
-            ref={galleryInputRef}
-            type="file"
-            accept="image/*"
-            style={{ display: 'none' }}
-            onChange={(e) => handleImagePick(e.target.files?.[0])}
-          />
-
-          <div className="row-2">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => cameraInputRef.current?.click()}
-            >
-              <Camera size={17} />
-              打开相机拍照
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => galleryInputRef.current?.click()}
-            >
-              <ImagePlus size={17} />
-              从相册选图
-            </button>
-          </div>
-
-          {previewDataUrl && (
+          {aiInputMode === 'photo' ? (
             <>
-              <img src={previewDataUrl} alt="食物预览" className="preview-img" />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                style={{ display: 'none' }}
+                onChange={(e) => handleImagePick(e.target.files?.[0])}
+              />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => handleImagePick(e.target.files?.[0])}
+              />
+
+              <div className="row-2">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera size={17} />
+                  打开相机拍照
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => galleryInputRef.current?.click()}
+                >
+                  <ImagePlus size={17} />
+                  从相册选图
+                </button>
+              </div>
+
+              {previewDataUrl && (
+                <>
+                  <div style={{ position: 'relative' }}>
+                    <img src={previewDataUrl} alt="食物预览" className="preview-img" />
+                    {!aiLoading && !aiRefining && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ position: 'absolute', top: 8, right: 8 }}
+                        onClick={() => {
+                          setPreviewDataUrl('');
+                          setThumbDataUrl('');
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        移除照片
+                      </button>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label className="field-label">补充说明（可选，提升估重准确度）</label>
+                    <input
+                      className="input"
+                      placeholder="例如：米饭只吃了一半、鸡腿已去皮、少油水煮"
+                      value={aiHint}
+                      onChange={(e) => setAiHint(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    disabled={aiLoading}
+                    onClick={handleRunAI}
+                  >
+                    {aiLoading ? <Loader2 size={17} className="spin" /> : <Sparkles size={17} />}
+                    {aiLoading ? 'AI 正在识别食物与重量...' : '开始识别热量与营养'}
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
               <div className="field">
-                <label className="field-label">补充说明（可选，提升估重准确度）</label>
-                <input
-                  className="input"
-                  placeholder="例如：米饭只吃了一半、鸡腿已去皮、少油水煮"
-                  value={aiHint}
-                  onChange={(e) => setAiHint(e.target.value)}
+                <label className="field-label">
+                  直接用文字描述这顿吃了什么（不用拍照，优先调用快速文字模型）
+                </label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  placeholder="例如：午饭吃了一碗米饭（约180g）、两块清蒸鸡胸肉、一盘少油蒜蓉生菜"
+                  value={textDescription}
+                  onChange={(e) => setTextDescription(e.target.value)}
                 />
               </div>
+
+              <div className="chip-scroll">
+                {[
+                  '一碗米饭、一盒水煮鸡胸肉、一盘清炒西兰花',
+                  '一个全麦鸡肉三明治和一杯无糖冰美式',
+                  '外卖黄焖鸡米饭（鸡肉吃完，米饭吃了一半）',
+                  '两个水煮蛋、一片全麦面包、250ml 低脂牛奶'
+                ].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    className="chip"
+                    onClick={() => setTextDescription(sample)}
+                  >
+                    示例：{sample.slice(0, 12)}…
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
                 className="btn btn-primary btn-block"
-                disabled={aiLoading}
+                disabled={aiLoading || !textDescription.trim()}
                 onClick={handleRunAI}
               >
                 {aiLoading ? <Loader2 size={17} className="spin" /> : <Sparkles size={17} />}
-                {aiLoading ? 'AI 正在识别食物与重量...' : '开始识别热量与营养'}
+                {aiLoading ? 'AI 正在根据描述估算重量...' : '根据文字估算热量与营养'}
               </button>
-              {aiLoading && (
-                <div className="ai-working-bar">
-                  <Loader2 size={16} className="spin" />
-                  <span>正在上传压缩照片并估算菜品重量，通常需要几秒钟...</span>
-                </div>
-              )}
             </>
+          )}
+
+          {aiLoading && (
+            <div className="ai-working-bar">
+              <Loader2 size={16} className="spin" />
+              <span style={{ flex: 1 }}>
+                {aiInputMode === 'photo'
+                  ? '正在上传照片并估算菜品重量（切到别的页面也能在后台继续）...'
+                  : '正在解析饮食描述并估算重量与营养（切到别的页面也能在后台继续）...'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ padding: '4px 10px', minHeight: 28, fontSize: 12 }}
+                onClick={handleCancelAI}
+              >
+                取消
+              </button>
+            </div>
           )}
 
           {aiError && <div className="alert alert-error">{aiError}</div>}
@@ -730,7 +960,15 @@ export function LogMealTab({
                 {aiRefining && (
                   <div className="ai-working-bar">
                     <Loader2 size={15} className="spin" />
-                    <span>AI 正在结合你的补充说明重新计算营养...</span>
+                    <span style={{ flex: 1 }}>AI 正在结合你的补充说明重新计算营养...</span>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ padding: '4px 10px', minHeight: 28, fontSize: 12 }}
+                      onClick={handleCancelAI}
+                    >
+                      取消
+                    </button>
                   </div>
                 )}
               </div>

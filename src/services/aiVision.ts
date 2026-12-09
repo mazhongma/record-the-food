@@ -146,10 +146,14 @@ export const AI_PROVIDER_PRESETS: Record<
   }
 };
 
-function buildVisionSystemPrompt(categories: FoodCategory[]): string {
+function buildEstimateSystemPrompt(categories: FoodCategory[], mode: 'photo' | 'text'): string {
   const list = categories.length > 0 ? categories : FOOD_CATEGORY_LIST;
+  const intro =
+    mode === 'photo'
+      ? '请识别图片中的每一种食物/菜品，估算可食部分的重量（克），判断它最贴合的食物分类，并给出该份重量的热量与营养成分估算。'
+      : '请根据用户的文字描述，拆解出其中每一种食物/菜品，结合常见餐饮分量（如一碗、一块、一份等，若用户已给出克数则严格按克数）估算可食部分重量（克），判断最贴合的食物分类，并给出该份重量的热量与营养成分估算。';
   return `你是一位专业的中国注册营养师与健身饮食分析师。
-请识别图片中的每一种食物/菜品，估算可食部分的重量（克），判断它最贴合的食物分类，并给出该份重量的热量与营养成分估算。
+${intro}
 请严格只输出纯 JSON，不要包含额外解释文字，字段格式如下：
 {
   "summary": "一句话总结整餐情况与估重依据",
@@ -240,60 +244,16 @@ function extractJsonPayload(rawText: string): unknown {
     if (firstBrace >= 0 && lastBrace > firstBrace) {
       return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
     }
-    throw new Error('AI 返回内容不是有效 JSON，请重试或换个角度拍照');
+    throw new Error('AI 返回内容不是有效 JSON，请重试或补充描述后再试');
   }
 }
 
-async function callVisionApi(
-  imageDataUrl: string,
-  userText: string,
-  settings: AISettings,
-  categories: FoodCategory[] = FOOD_CATEGORY_LIST
-): Promise<AIFoodRecognitionResult> {
-  if (!settings.apiKey.trim()) {
-    throw new Error('尚未填写大模型 API Key，请先到“我的设置”中配置');
-  }
-  if (!settings.baseUrl.trim() || !settings.model.trim()) {
-    throw new Error('模型接口地址或模型名称不能为空');
-  }
-
-  const endpoint = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${settings.apiKey.trim()}`
-    },
-    body: JSON.stringify({
-      model: settings.model.trim(),
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: buildVisionSystemPrompt(categories) },
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: userText },
-            { type: 'image_url', image_url: { url: imageDataUrl } }
-          ]
-        }
-      ]
-    })
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`识别请求失败 (${response.status}): ${errText.slice(0, 180)}`);
-  }
-
-  const data = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error('模型未返回有效文本');
-  }
-
-  const parsed = extractJsonPayload(content) as {
+export function parseAndNormalizeFoodResult(
+  rawText: string,
+  categories: FoodCategory[] = FOOD_CATEGORY_LIST,
+  defaultSummary = '已完成食物估算，可在保存前微调重量或补充说明。'
+): AIFoodRecognitionResult {
+  const parsed = extractJsonPayload(rawText) as {
     summary?: string;
     items?: Array<{
       name?: string;
@@ -307,7 +267,7 @@ async function callVisionApi(
   };
 
   if (!Array.isArray(parsed.items) || parsed.items.length === 0) {
-    throw new Error('未在图片中识别出食物，请尝试换一张更清晰的照片');
+    throw new Error('未识别出有效食物条目，请补充描述或换一张更清晰的照片');
   }
 
   const items: AIFoodRecognitionItem[] = parsed.items.map((item) => {
@@ -326,25 +286,127 @@ async function callVisionApi(
   });
 
   return {
-    summary: String(parsed.summary || '已完成拍照食物估算，可在保存前微调重量或补充说明。'),
+    summary: String(parsed.summary || defaultSummary),
     items
   };
+}
+
+async function callFoodEstimateApi(params: {
+  imageDataUrl?: string;
+  userText: string;
+  settings: AISettings;
+  categories?: FoodCategory[];
+  defaultSummary?: string;
+  signal?: AbortSignal;
+}): Promise<AIFoodRecognitionResult> {
+  const {
+    imageDataUrl,
+    userText,
+    settings,
+    categories = FOOD_CATEGORY_LIST,
+    defaultSummary,
+    signal
+  } = params;
+  if (!settings.apiKey.trim()) {
+    throw new Error('尚未填写大模型 API Key，请先到“我的设置”中配置');
+  }
+  const hasImage = Boolean(imageDataUrl && imageDataUrl.trim());
+  const activeModel = hasImage
+    ? settings.model.trim()
+    : settings.chatModel?.trim() || settings.model.trim();
+  if (!settings.baseUrl.trim() || !activeModel) {
+    throw new Error('模型接口地址或模型名称不能为空');
+  }
+
+  const endpoint = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const userContent = hasImage
+    ? [
+        { type: 'text', text: userText },
+        { type: 'image_url', image_url: { url: imageDataUrl! } }
+      ]
+    : userText;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.apiKey.trim()}`
+    },
+    body: JSON.stringify({
+      model: activeModel,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content: buildEstimateSystemPrompt(categories, hasImage ? 'photo' : 'text')
+        },
+        {
+          role: 'user',
+          content: userContent
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`识别请求失败 (${response.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const data = (await response.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error('模型未返回有效文本');
+  }
+
+  return parseAndNormalizeFoodResult(content, categories, defaultSummary);
 }
 
 export async function recognizeFoodFromImage(
   imageDataUrl: string,
   settings: AISettings,
   userHint = '',
-  categories: FoodCategory[] = FOOD_CATEGORY_LIST
+  categories: FoodCategory[] = FOOD_CATEGORY_LIST,
+  signal?: AbortSignal
 ): Promise<AIFoodRecognitionResult> {
   const userText = userHint.trim()
     ? `请分析这张餐食照片。用户补充说明：${userHint.trim()}`
     : '请分析这张餐食照片中的食物种类、估算重量和营养成分。';
-  return callVisionApi(imageDataUrl, userText, settings, categories);
+  return callFoodEstimateApi({
+    imageDataUrl,
+    userText,
+    settings,
+    categories,
+    defaultSummary: '已完成拍照食物估算，可在保存前微调重量或补充说明。',
+    signal
+  });
+}
+
+export async function recognizeFoodFromText(
+  description: string,
+  settings: AISettings,
+  categories: FoodCategory[] = FOOD_CATEGORY_LIST,
+  signal?: AbortSignal
+): Promise<AIFoodRecognitionResult> {
+  const clean = description.trim();
+  if (!clean) {
+    throw new Error('请先描述吃了什么食物及大概份量');
+  }
+  const userText = `用户没有拍照，请你根据以下文字描述估算这一餐各食物的克重与营养成分：\n「${clean}」`;
+  return callFoodEstimateApi({
+    userText,
+    settings,
+    categories,
+    defaultSummary: '已根据文字描述完成估重，可在保存前微调克数或补充说明。',
+    signal
+  });
 }
 
 export async function refineFoodRecognition(params: {
-  imageDataUrl: string;
+  imageDataUrl?: string;
   previousItems: {
     name: string;
     category?: FoodCategory;
@@ -357,24 +419,33 @@ export async function refineFoodRecognition(params: {
   followUpNote: string;
   settings: AISettings;
   categories?: FoodCategory[];
+  signal?: AbortSignal;
 }): Promise<AIFoodRecognitionResult> {
   const {
     imageDataUrl,
     previousItems,
     followUpNote,
     settings,
-    categories = FOOD_CATEGORY_LIST
+    categories = FOOD_CATEGORY_LIST,
+    signal
   } = params;
   if (!followUpNote.trim()) {
     throw new Error('请先输入补充说明再让 AI 重新判断');
   }
-  const userText = `你刚才对这张照片给出了如下初步识别结果：
+  const sourceLabel = imageDataUrl ? '这张照片' : '你之前的文字描述';
+  const userText = `你刚才对${sourceLabel}给出了如下初步估算结果：
 ${JSON.stringify(previousItems)}
 
 现在用户补充/纠错说明如下：
 「${followUpNote.trim()}」
 
-请结合原图与用户的补充说明，重新修正菜品名称、食物分类（category）、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
+请结合${imageDataUrl ? '原图与' : ''}用户的补充说明，重新修正菜品名称、食物分类（category）、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
 
-  return callVisionApi(imageDataUrl, userText, settings, categories);
+  return callFoodEstimateApi({
+    imageDataUrl,
+    userText,
+    settings,
+    categories,
+    signal
+  });
 }

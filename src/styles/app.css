@@ -1926,3 +1926,78 @@ code {
   max-height: 360px;
   overflow-y: auto;
 }
+
+/* ---------- 全局跨页 AI 估重找回提示条与底栏角标 ---------- */
+
+.ai-resume-banner {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #f2f8f5;
+  color: var(--accent-ink);
+  border-radius: 14px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(17, 24, 39, 0.04);
+}
+
+.ai-resume-banner.ready {
+  background: #e9f6ef;
+  border-color: var(--accent);
+}
+
+.ai-resume-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ai-resume-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-resume-cta {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.nav-ai-dot {
+  position: absolute;
+  top: 5px;
+  right: 16%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 1.5px solid #ffffff;
+}
+
+.nav-ai-dot.pulsing {
+  animation: ai-dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ai-dot-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.6;
+  }
+}

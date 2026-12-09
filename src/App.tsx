@@ -1,18 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Bot,
   Camera,
+  CheckCircle2,
   LayoutDashboard,
   Leaf,
+  Loader2,
   PieChart,
+  Sparkles,
   TrendingUp,
   UserCog
 } from 'lucide-react';
 import { AIConsultTab } from './components/AIConsultTab';
 import { DashboardTab } from './components/DashboardTab';
 import { FoodLibraryTab } from './components/FoodLibraryTab';
-import { LogMealTab } from './components/LogMealTab';
+import { LogMealTab, type LogAIActivityState } from './components/LogMealTab';
 import { ProfileSettingsTab } from './components/ProfileSettingsTab';
 import { StatsTab } from './components/StatsTab';
 import { TrendsTab } from './components/TrendsTab';
@@ -110,6 +113,14 @@ export default function App() {
     seq: 0
   });
   const [microSettingsSeq, setMicroSettingsSeq] = useState(0);
+  const [logAiStatus, setLogAiStatus] = useState<LogAIActivityState>({
+    loading: false,
+    ready: false,
+    hasDraft: false,
+    mode: 'photo',
+    itemCount: 0,
+    mealLabel: '午餐'
+  });
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
@@ -184,8 +195,14 @@ export default function App() {
     return sortFoodsByLastUsed([...customFoods, ...visiblePresets], foodLastUsed, true);
   }, [customFoods, presetOverrides, hiddenPresets, foodLastUsed]);
 
+  const handleLogAIStatusChange = useCallback((next: LogAIActivityState) => {
+    setLogAiStatus(next);
+  }, []);
+
   const openLogTab = () => {
-    setLogSessionKey((k) => k + 1);
+    if (!logAiStatus.loading && !logAiStatus.ready && !logAiStatus.hasDraft) {
+      setLogSessionKey((k) => k + 1);
+    }
     setActiveTab('log');
   };
 
@@ -425,6 +442,34 @@ export default function App() {
       </header>
 
       <main className="main-content">
+        {activeTab !== 'log' && (logAiStatus.loading || logAiStatus.ready || logAiStatus.hasDraft) && (
+          <button
+            type="button"
+            className={`ai-resume-banner ${logAiStatus.ready ? 'ready' : ''}`}
+            onClick={() => setActiveTab('log')}
+          >
+            <span className="ai-resume-icon">
+              {logAiStatus.loading ? (
+                <Loader2 size={16} className="spin" />
+              ) : logAiStatus.ready ? (
+                <CheckCircle2 size={16} />
+              ) : (
+                <Sparkles size={16} />
+              )}
+            </span>
+            <span className="ai-resume-text">
+              {logAiStatus.loading
+                ? `AI 正在${logAiStatus.mode === 'text' ? '文字' : '识图'}估算（${logAiStatus.mealLabel}）中…`
+                : logAiStatus.ready
+                  ? `AI 已估重完成（${logAiStatus.itemCount} 项食物），待确认写入`
+                  : `记一餐（${logAiStatus.mealLabel}）有未保存的 AI 估重草稿`}
+            </span>
+            <span className="ai-resume-cta">
+              {logAiStatus.loading ? '回到页面' : logAiStatus.ready ? '查看确认' : '继续编辑'}
+            </span>
+          </button>
+        )}
+
         {activeTab === 'dashboard' && (
           <DashboardTab
             selectedDate={selectedDate}
@@ -456,7 +501,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'log' && (
+        <div style={{ display: activeTab === 'log' ? 'contents' : 'none' }}>
           <LogMealTab
             key={logSessionKey}
             selectedDate={selectedDate}
@@ -467,10 +512,11 @@ export default function App() {
             aiSettings={aiSettings}
             onAddLogs={handleAddLogs}
             onSaveFoodItem={handleSaveFoodItem}
+            onAIStatusChange={handleLogAIStatusChange}
             onGoToSettings={() => setActiveTab('settings')}
             onGoToDashboard={() => setActiveTab('dashboard')}
           />
-        )}
+        </div>
 
         {activeTab === 'stats' && (
           <StatsTab
@@ -555,10 +601,18 @@ export default function App() {
         <button
           type="button"
           className={`nav-item ${activeTab === 'log' ? 'active' : ''}`}
+          style={{ position: 'relative' }}
           onClick={openLogTab}
         >
           <Camera size={19} />
           <span>记一餐</span>
+          {activeTab !== 'log' &&
+            (logAiStatus.loading || logAiStatus.ready || logAiStatus.hasDraft) && (
+              <span
+                className={`nav-ai-dot ${logAiStatus.loading ? 'pulsing' : ''}`}
+                aria-label="有进行中或未确认的 AI 估重"
+              />
+            )}
         </button>
         <button
           type="button"

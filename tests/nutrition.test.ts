@@ -12,7 +12,7 @@ import {
   getActiveChatModel
 } from '../src/services/aiConsult.ts';
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
-import { normalizeFoodCategory } from '../src/services/aiVision.ts';
+import { normalizeFoodCategory, parseAndNormalizeFoodResult } from '../src/services/aiVision.ts';
 import {
   calculateAutoExerciseBurn,
   calculateDailyTargets,
@@ -525,5 +525,34 @@ const customSodiumPie = buildNutrientPieStats({
   }
 });
 assert.equal(customSodiumPie.totalRecommended, 1500 * 7);
+
+// 19. 验证 AI 纯文字/拍照返回 JSON 解析、Atwater 自动补全热量与异常校验
+const parsedTextEstimate = parseAndNormalizeFoodResult(
+  `\`\`\`json
+{
+  "summary": "一碗米饭配香煎三文鱼，按常见份量估算",
+  "items": [
+    {
+      "name": "香煎三文鱼",
+      "category": "海鲜",
+      "estimatedGrams": 140,
+      "nutrients": { "protein": 28, "carbs": 0, "fat": 18 }
+    }
+  ]
+}
+\`\`\``,
+  ['主食', '轻食海鲜', '其他']
+);
+assert.equal(parsedTextEstimate.items.length, 1);
+assert.equal(parsedTextEstimate.items[0].category, '轻食海鲜');
+assert.equal(parsedTextEstimate.items[0].nutrients.calories, 28 * 4 + 18 * 9);
+assert.throws(
+  () => parseAndNormalizeFoodResult('{"summary":"空的","items":[]}'),
+  /未识别出有效食物条目/
+);
+assert.throws(
+  () => parseAndNormalizeFoodResult('这不是 JSON'),
+  /有效 JSON/
+);
 
 console.log('All nutrition algorithm tests passed!');
