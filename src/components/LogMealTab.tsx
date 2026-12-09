@@ -9,6 +9,8 @@ import {
   ImagePlus,
   Loader2,
   Moon,
+  Pencil,
+  Plus,
   RefreshCw,
   Scale,
   Search,
@@ -16,7 +18,8 @@ import {
   Sparkles,
   Sun,
   Sunrise,
-  Utensils
+  Utensils,
+  X
 } from 'lucide-react';
 import type {
   AISettings,
@@ -29,7 +32,6 @@ import type {
   NutrientValues
 } from '../types/nutrition';
 import {
-  FOOD_CATEGORY_LIST,
   compressImageFile,
   recognizeFoodFromImage,
   refineFoodRecognition
@@ -42,11 +44,13 @@ import {
   getVisibleNutrientKeys,
   scaleNutrients
 } from '../utils/nutrition';
+import { FoodEditorCard } from './FoodEditorCard';
 import { NumericInput } from './NumericInput';
 
 interface LogMealTabProps {
   selectedDate: string;
   allFoods: FoodItem[];
+  categories: FoodCategory[];
   foodLastUsed: Record<string, number>;
   nutrientMode: NutrientMode;
   aiSettings: AISettings;
@@ -69,19 +73,6 @@ interface EditableAIItem {
   savedFoodId?: string;
 }
 
-const CATEGORIES: ('全部' | '我的自定义' | FoodCategory)[] = [
-  '全部',
-  '我的自定义',
-  '主食',
-  '肉蛋奶',
-  '蔬果',
-  '豆制品',
-  '坚果油脂',
-  '补剂饮品',
-  '家常菜',
-  '其他'
-];
-
 const MEAL_CARDS: { value: MealType; label: string; hint: string; icon: typeof Sun }[] = [
   { value: 'breakfast', label: '早餐', hint: '开启活力的一餐', icon: Sunrise },
   { value: 'lunch', label: '午餐', hint: '补充主食与蛋白质', icon: Sun },
@@ -102,6 +93,7 @@ export function formatLastUsed(ts?: number): string {
 export function LogMealTab({
   selectedDate,
   allFoods,
+  categories,
   foodLastUsed,
   nutrientMode,
   aiSettings,
@@ -131,14 +123,20 @@ export function LogMealTab({
   const [savedToast, setSavedToast] = useState('');
 
   // 食物库选择状态（分两步：先选食物卡片 -> 再进入分量确认页添加到一餐）
+  const filterCategories = useMemo<string[]>(
+    () => ['全部', '我的自定义', ...categories],
+    [categories]
+  );
   const [searchText, setSearchText] = useState('');
-  const [activeCategory, setActiveCategory] = useState<(typeof CATEGORIES)[number]>('全部');
+  const [activeCategory, setActiveCategory] = useState<string>('全部');
   const [selectedFoodId, setSelectedFoodId] = useState<string>('');
   const [inputMode, setInputMode] = useState<LogInputMode>('servings');
   const [servingsValue, setServingsValue] = useState<number>(1);
   const [gramsValue, setGramsValue] = useState<number>(100);
   const [editingServingPreset, setEditingServingPreset] = useState(false);
   const [draftServingGrams, setDraftServingGrams] = useState<number>(100);
+  const [editingPresetBox, setEditingPresetBox] = useState(false);
+  const [creatingCustom, setCreatingCustom] = useState(false);
 
   const selectedFood = useMemo(
     () => (selectedFoodId ? allFoods.find((f) => f.id === selectedFoodId) ?? null : null),
@@ -149,8 +147,15 @@ export function LogMealTab({
     if (selectedFoodId && !selectedFood) {
       setSelectedFoodId('');
       setEditingServingPreset(false);
+      setEditingPresetBox(false);
     }
   }, [selectedFood, selectedFoodId]);
+
+  useEffect(() => {
+    if (!filterCategories.includes(activeCategory)) {
+      setActiveCategory('全部');
+    }
+  }, [filterCategories, activeCategory]);
 
   const filteredFoods = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -205,7 +210,7 @@ export function LogMealTab({
     setAiError('');
     setSavedToast('');
     try {
-      const res = await recognizeFoodFromImage(previewDataUrl, aiSettings, aiHint);
+      const res = await recognizeFoodFromImage(previewDataUrl, aiSettings, aiHint, categories);
       setAiSummary(res.summary);
       setFollowUpNote('');
       setAiItems(
@@ -254,7 +259,8 @@ export function LogMealTab({
         imageDataUrl: previewDataUrl,
         previousItems,
         followUpNote,
-        settings: aiSettings
+        settings: aiSettings,
+        categories
       });
       setAiSummary(res.summary);
       setAiItems(
@@ -367,6 +373,7 @@ export function LogMealTab({
     // 添加完成后回到选食物卡片步骤，方便继续加同一餐的下一道食物
     setSelectedFoodId('');
     setEditingServingPreset(false);
+    setEditingPresetBox(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -633,7 +640,10 @@ export function LogMealTab({
                             )
                           }
                         >
-                          {FOOD_CATEGORY_LIST.map((cat) => (
+                          {(categories.includes(item.category)
+                            ? categories
+                            : [...categories, item.category]
+                          ).map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
@@ -743,29 +753,44 @@ export function LogMealTab({
         </section>
       ) : selectedFood && activeScaledNutrients ? (
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="row-between">
+          <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => {
                 setSelectedFoodId('');
                 setEditingServingPreset(false);
+                setEditingPresetBox(false);
               }}
             >
               <ArrowLeft size={15} />
               重选食物
             </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() => {
-                setDraftServingGrams(selectedFood.gramsPerServing);
-                setEditingServingPreset((s) => !s);
-              }}
-            >
-              <SlidersHorizontal size={13} />
-              1{selectedFood.servingLabel}={selectedFood.gramsPerServing}g
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${editingPresetBox ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => {
+                  setEditingPresetBox((v) => !v);
+                  setEditingServingPreset(false);
+                }}
+              >
+                <Pencil size={13} />
+                {editingPresetBox ? '收起编辑' : '编辑预设'}
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${editingServingPreset ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => {
+                  setDraftServingGrams(selectedFood.gramsPerServing);
+                  setEditingServingPreset((s) => !s);
+                  setEditingPresetBox(false);
+                }}
+              >
+                <SlidersHorizontal size={13} />
+                1{selectedFood.servingLabel}={selectedFood.gramsPerServing}g
+              </button>
+            </div>
           </div>
 
           <div className="card-header" style={{ marginBottom: 0 }}>
@@ -802,6 +827,27 @@ export function LogMealTab({
                 </button>
               </div>
             </div>
+          )}
+
+          {editingPresetBox && (
+            <FoodEditorCard
+              initialFood={selectedFood}
+              categories={categories}
+              compact
+              title={`编辑「${selectedFood.name}」预设`}
+              onCancel={() => setEditingPresetBox(false)}
+              onSave={(updated) => {
+                onSaveFoodItem(updated);
+                if (inputMode === 'grams') {
+                  setGramsValue(updated.gramsPerServing);
+                }
+                setDraftServingGrams(updated.gramsPerServing);
+                setEditingPresetBox(false);
+                setSavedToast(
+                  `已更新「${updated.name}」预设（1${updated.servingLabel}=${updated.gramsPerServing}g）`
+                );
+              }}
+            />
           )}
 
           <div className="seg-tabs">
@@ -921,9 +967,39 @@ export function LogMealTab({
         </section>
       ) : (
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <span className="field-label">第一步：点选食物卡片（自定义优先置顶）</span>
+            <button
+              type="button"
+              className={`btn btn-sm ${creatingCustom ? 'btn-secondary' : 'btn-primary'}`}
+              onClick={() => setCreatingCustom((v) => !v)}
+            >
+              {creatingCustom ? <X size={14} /> : <Plus size={14} />}
+              {creatingCustom ? '收起新建' : '新增自定义食物'}
+            </button>
           </div>
+          {creatingCustom && (
+            <FoodEditorCard
+              initialFood={null}
+              categories={categories}
+              compact
+              title="新建自定义食物"
+              onCancel={() => setCreatingCustom(false)}
+              onSave={(saved) => {
+                onSaveFoodItem(saved);
+                setCreatingCustom(false);
+                setSelectedFoodId(saved.id);
+                setInputMode('servings');
+                setServingsValue(1);
+                setGramsValue(saved.gramsPerServing);
+                setDraftServingGrams(saved.gramsPerServing);
+                setEditingServingPreset(false);
+                setEditingPresetBox(false);
+                setSavedToast(`已新增自定义食物「${saved.name}」，请确认食用份量后添加`);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
           <div style={{ position: 'relative' }}>
             <Search
               size={16}
@@ -940,7 +1016,7 @@ export function LogMealTab({
           </div>
 
           <div className="chip-scroll">
-            {CATEGORIES.map((cat) => (
+            {filterCategories.map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -955,7 +1031,7 @@ export function LogMealTab({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {filteredFoods.length === 0 ? (
               <div className="muted-text" style={{ textAlign: 'center', padding: 14 }}>
-                没有找到匹配的食物，可以在下方“食物库”标签页新建自定义食物。
+                没有找到匹配的食物，可点击右上角「新增自定义食物」直接创建。
               </div>
             ) : (
               filteredFoods.map((food) => {
@@ -972,6 +1048,7 @@ export function LogMealTab({
                       setGramsValue(food.gramsPerServing);
                       setDraftServingGrams(food.gramsPerServing);
                       setEditingServingPreset(false);
+                      setEditingPresetBox(false);
                       setSavedToast('');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}

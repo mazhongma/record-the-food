@@ -14,6 +14,7 @@ import {
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
 import { normalizeFoodCategory } from '../src/services/aiVision.ts';
 import {
+  calculateAutoExerciseBurn,
   calculateDailyTargets,
   calculateExerciseBurn,
   convertPerServingToPer100g,
@@ -433,5 +434,96 @@ const pieNoCheat = buildNutrientPieStats({
 });
 assert.equal(pieNoCheat.totalIntake, 2854);
 assert.equal(pieNoCheat.totalRecommended, 2000 * 6);
+
+// 17. 验证指定运动消耗热量与自定义分类匹配
+const autoBurn = calculateAutoExerciseBurn(65, {
+  exercised: true,
+  type: 'strength',
+  durationMinutes: 60
+});
+assert.ok(autoBurn > 0);
+assert.equal(
+  calculateExerciseBurn(65, {
+    exercised: true,
+    type: 'strength',
+    durationMinutes: 60,
+    customCalories: 420
+  }),
+  420
+);
+assert.equal(
+  calculateExerciseBurn(65, {
+    exercised: false,
+    type: 'strength',
+    durationMinutes: 60,
+    customCalories: 420
+  }),
+  0
+);
+assert.equal(
+  calculateExerciseBurn(65, {
+    exercised: true,
+    type: 'strength',
+    durationMinutes: 60
+  }),
+  autoBurn
+);
+
+assert.equal(
+  normalizeFoodCategory('川湘菜', '水煮牛肉', ['主食', '肉蛋奶', '川湘菜', '其他']),
+  '川湘菜'
+);
+assert.equal(
+  normalizeFoodCategory('烘焙', '牛角包', ['主食', '烘焙甜点', '其他']),
+  '烘焙甜点'
+);
+assert.equal(
+  normalizeFoodCategory('未知', '秘制菜', ['主食', '自选特色']),
+  '自选特色'
+);
+
+// 18. 验证自定义微量元素 / 纤维 / 钠建议量覆盖逻辑与统计圆盘联动
+const autoDefaultTargets = calculateDailyTargets(baseProfile);
+assert.equal(autoDefaultTargets.isMicroOverride, false);
+assert.equal(autoDefaultTargets.nutrients.sodium, 2000);
+assert.equal(autoDefaultTargets.nutrients.vitaminC, 100);
+assert.equal(autoDefaultTargets.nutrients.vitaminB1, 1.4);
+
+const customMicroTargets = calculateDailyTargets({
+  ...baseProfile,
+  customNutrients: {
+    fiber: 32,
+    sodium: 1500,
+    vitaminC: 200,
+    vitaminB1: 1.85,
+    iron: 0, // <= 0 应忽略并回退到自动推荐值
+    calcium: -100
+  }
+});
+assert.equal(customMicroTargets.isCustomOverride, false);
+assert.equal(customMicroTargets.isMicroOverride, true);
+assert.equal(customMicroTargets.nutrients.fiber, 32);
+assert.equal(customMicroTargets.nutrients.sodium, 1500);
+assert.equal(customMicroTargets.nutrients.vitaminC, 200);
+assert.equal(customMicroTargets.nutrients.vitaminB1, 1.85);
+assert.equal(customMicroTargets.nutrients.iron, autoDefaultTargets.nutrients.iron);
+assert.equal(customMicroTargets.nutrients.calcium, autoDefaultTargets.nutrients.calcium);
+// autoNutrients 仍保留原本自动计算的参考值
+assert.equal(customMicroTargets.autoNutrients.sodium, 2000);
+assert.equal(customMicroTargets.autoNutrients.vitaminC, 100);
+
+// 统计圆盘图应使用覆盖后的建议量计算每日累计推荐值
+const customSodiumPie = buildNutrientPieStats({
+  endDateStr: '2026-12-02',
+  daysCount: 7,
+  nutrientKey: 'sodium',
+  logs: pieTestLogs,
+  dailyExercises: {},
+  profile: {
+    ...baseProfile,
+    customNutrients: { sodium: 1500 }
+  }
+});
+assert.equal(customSodiumPie.totalRecommended, 1500 * 7);
 
 console.log('All nutrition algorithm tests passed!');

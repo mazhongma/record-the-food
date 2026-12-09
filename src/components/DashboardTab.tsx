@@ -12,6 +12,7 @@ import {
   Edit3,
   PartyPopper,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X
@@ -43,6 +44,7 @@ interface DashboardTabProps {
   selectedDate: string;
   onChangeDate: (date: string) => void;
   exercise: DailyExercise;
+  autoExerciseBurn: number;
   onUpdateExercise: (next: DailyExercise) => void;
   cheatDays: Record<string, boolean>;
   cheatCountdown: CheatDayCountdown;
@@ -64,6 +66,7 @@ interface DashboardTabProps {
   onEditFoodInLibrary: (foodId: string) => void;
   onDeleteLog: (id: string) => void;
   onGoToLog: () => void;
+  onEditMicroTargets: () => void;
 }
 
 const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -135,6 +138,7 @@ export function DashboardTab({
   selectedDate,
   onChangeDate,
   exercise,
+  autoExerciseBurn,
   onUpdateExercise,
   cheatDays,
   cheatCountdown,
@@ -155,7 +159,8 @@ export function DashboardTab({
   allFoods,
   onEditFoodInLibrary,
   onDeleteLog,
-  onGoToLog
+  onGoToLog,
+  onEditMicroTargets
 }: DashboardTabProps) {
   const [calendarExpanded, setCalendarExpanded] = useState(false);
   const [inspectDetail, setInspectDetail] = useState<{
@@ -503,7 +508,11 @@ export function DashboardTab({
               <div className="card-title">今日运动</div>
               <div className="muted-text">
                 {exercise.exercised
-                  ? `${exerciseLabel} · ${exercise.durationMinutes} 分钟 · 消耗 ${targets.exerciseBurn} kcal`
+                  ? `${exerciseLabel} · ${exercise.durationMinutes} 分钟 · 消耗 ${targets.exerciseBurn} kcal${
+                      exercise.customCalories !== undefined && exercise.customCalories >= 0
+                        ? '（已指定）'
+                        : ''
+                    }`
                   : '开启后计入今日总消耗'}
               </div>
             </div>
@@ -574,6 +583,42 @@ export function DashboardTab({
                 ))}
               </div>
             </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="row-between">
+                <span className="field-label">指定运动消耗热量（kcal，留空按体重与时长自动算）</span>
+                {exercise.customCalories !== undefined && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '4px 8px', fontSize: 12 }}
+                    onClick={() => onUpdateExercise({ ...exercise, customCalories: undefined })}
+                  >
+                    恢复自动 ({autoExerciseBurn} kcal)
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <NumericInput
+                  allowEmpty
+                  min={0}
+                  max={5000}
+                  ariaLabel="指定运动消耗热量"
+                  placeholder={`留空自动计算（约 ${autoExerciseBurn} kcal）`}
+                  style={{ fontWeight: 700 }}
+                  value={exercise.customCalories}
+                  onValueChange={(v) =>
+                    onUpdateExercise({
+                      ...exercise,
+                      customCalories: v === undefined ? undefined : Math.max(0, Math.round(v))
+                    })
+                  }
+                />
+                <span className="muted-text" style={{ flexShrink: 0 }}>
+                  kcal
+                </span>
+              </div>
+            </div>
           </div>
         )}
       </section>
@@ -607,8 +652,22 @@ export function DashboardTab({
       {nutrientMode === 'full' && (
         <section className="card">
           <div className="card-header">
-            <span className="section-label">微量营养素</span>
-            <span className="muted-text">点击单项看占比</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="section-label">微量营养素</span>
+              {targets.isMicroOverride && <span className="tag tag-custom">已改建议量</span>}
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
+              onClick={onEditMicroTargets}
+            >
+              <SlidersHorizontal size={12} />
+              改建议量
+            </button>
+          </div>
+          <div className="muted-text" style={{ marginTop: -4, marginBottom: 10 }}>
+            点击单项可查看来源占比与推荐缺口
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

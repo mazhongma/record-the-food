@@ -26,6 +26,7 @@ export interface DailyExercise {
   exercised: boolean;
   exerciseType: ExerciseType;
   durationMinutes: number;
+  customCalories?: number; // 用户指定的运动消耗热量（kcal），留空则按运动类型与时长自动估算
 }
 
 export type NutrientKey =
@@ -91,6 +92,7 @@ export interface UserProfile {
   customProtein?: number;
   customCarbs?: number;
   customFat?: number;
+  customNutrients?: Partial<Record<NutrientKey, number>>; // 膳食纤维、钠与各微量元素的用户自定义建议量
 }
 
 export interface DailyTargets {
@@ -99,18 +101,23 @@ export interface DailyTargets {
   exerciseBurn: number;
   tdee: number;
   isCustomOverride: boolean;
+  isMicroOverride: boolean;
+  autoNutrients: NutrientValues;
   nutrients: NutrientValues;
 }
 
-export type FoodCategory =
-  | '主食'
-  | '肉蛋奶'
-  | '蔬果'
-  | '豆制品'
-  | '坚果油脂'
-  | '补剂饮品'
-  | '家常菜'
-  | '其他';
+export type FoodCategory = string;
+
+export const DEFAULT_FOOD_CATEGORIES: FoodCategory[] = [
+  '主食',
+  '肉蛋奶',
+  '蔬果',
+  '豆制品',
+  '坚果油脂',
+  '补剂饮品',
+  '家常菜',
+  '其他'
+];
 
 export interface FoodItem {
   id: string;

@@ -52,6 +52,32 @@ export const SIMPLE_NUTRIENT_KEYS: NutrientKey[] = [
   'sodium'
 ];
 
+export const MICRO_BASE_KEYS: NutrientKey[] = ['fiber', 'sodium'];
+
+export const MINERAL_NUTRIENT_KEYS: NutrientKey[] = [
+  'calcium',
+  'iron',
+  'potassium',
+  'magnesium',
+  'zinc',
+  'selenium'
+];
+
+export const VITAMIN_NUTRIENT_KEYS: NutrientKey[] = [
+  'vitaminA',
+  'vitaminC',
+  'vitaminD',
+  'vitaminB1',
+  'vitaminB2',
+  'vitaminB6'
+];
+
+export const CUSTOMIZABLE_MICRO_KEYS: NutrientKey[] = [
+  ...MICRO_BASE_KEYS,
+  ...MINERAL_NUTRIENT_KEYS,
+  ...VITAMIN_NUTRIENT_KEYS
+];
+
 export const ACTIVITY_OPTIONS: { value: ActivityLevel; label: string; factor: number; desc: string }[] = [
   { value: 'sedentary', label: '久坐少动', factor: 1.2, desc: '主要坐姿办公，日常步行少' },
   { value: 'light', label: '轻度日常活动', factor: 1.3, desc: '上下班通勤步行或做家务' },
@@ -184,9 +210,9 @@ export function normalizeNutrientsWithAtwater(input: Partial<NutrientValues>): N
 }
 
 /**
- * 计算今日单次专门运动的净热量消耗（扣除静息 1 MET，避免与基础代谢重复计算）
+ * 按运动类型 MET 与时长自动估算本次运动的净热量消耗（不含指定热量）
  */
-export function calculateExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
+export function calculateAutoExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
   if (!exercise || !exercise.exercised || exercise.durationMinutes <= 0) {
     return 0;
   }
@@ -194,6 +220,23 @@ export function calculateExerciseBurn(weightKg: number, exercise?: DailyExercise
   const met = EXERCISE_OPTIONS.find((item) => item.value === exercise.exerciseType)?.met ?? 5.0;
   const netMet = Math.max(0.5, met - 1);
   return Math.round(((netMet * 3.5 * safeWeight) / 200) * exercise.durationMinutes);
+}
+
+/**
+ * 计算今日专门运动净热量消耗：若用户手动指定了热量则直接使用，否则按类型和时长自动计算
+ */
+export function calculateExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
+  if (!exercise || !exercise.exercised) {
+    return 0;
+  }
+  if (
+    typeof exercise.customCalories === 'number' &&
+    Number.isFinite(exercise.customCalories) &&
+    exercise.customCalories >= 0
+  ) {
+    return Math.round(exercise.customCalories);
+  }
+  return calculateAutoExerciseBurn(weightKg, exercise);
 }
 
 /**
@@ -257,7 +300,50 @@ export function calculateDailyTargets(
       : computedCalories;
 
   const isMale = profile.gender === 'male';
+  const autoCalories = computedCalories;
   const fiberTarget = Math.min(35, Math.max(25, Math.round((targetCalories / 1000) * 14)));
+  const autoFiber = Math.min(35, Math.max(25, Math.round((autoCalories / 1000) * 14)));
+
+  const autoNutrients: NutrientValues = {
+    calories: autoCalories,
+    protein: defaultProtein,
+    carbs: defaultCarbs,
+    fat: defaultFat,
+    fiber: autoFiber,
+    sodium: 2000,
+    calcium: age >= 50 ? 1000 : 800,
+    iron: isMale ? 12 : age >= 50 ? 12 : 20,
+    potassium: 2000,
+    magnesium: 330,
+    zinc: isMale ? 12.5 : 7.5,
+    selenium: 60,
+    vitaminA: isMale ? 800 : 700,
+    vitaminC: 100,
+    vitaminD: age >= 65 ? 15 : 10,
+    vitaminB1: isMale ? 1.4 : 1.2,
+    vitaminB2: isMale ? 1.4 : 1.2,
+    vitaminB6: age >= 50 ? 1.6 : 1.4
+  };
+
+  const nutrients: NutrientValues = {
+    ...autoNutrients,
+    calories: targetCalories,
+    protein: targetProtein,
+    carbs: targetCarbs,
+    fat: targetFat,
+    fiber: fiberTarget
+  };
+
+  let isMicroOverride = false;
+  if (profile.customNutrients) {
+    for (const key of CUSTOMIZABLE_MICRO_KEYS) {
+      const customVal = profile.customNutrients[key];
+      if (typeof customVal === 'number' && Number.isFinite(customVal) && customVal > 0) {
+        nutrients[key] = roundByKey(key, customVal);
+        isMicroOverride = true;
+      }
+    }
+  }
 
   return {
     bmr,
@@ -265,26 +351,9 @@ export function calculateDailyTargets(
     exerciseBurn,
     tdee,
     isCustomOverride: hasCustomCal || hasAnyCustomMacro,
-    nutrients: {
-      calories: targetCalories,
-      protein: targetProtein,
-      carbs: targetCarbs,
-      fat: targetFat,
-      fiber: fiberTarget,
-      sodium: 2000,
-      calcium: age >= 50 ? 1000 : 800,
-      iron: isMale ? 12 : age >= 50 ? 12 : 20,
-      potassium: 2000,
-      magnesium: 330,
-      zinc: isMale ? 12.5 : 7.5,
-      selenium: 60,
-      vitaminA: isMale ? 800 : 700,
-      vitaminC: 100,
-      vitaminD: age >= 65 ? 15 : 10,
-      vitaminB1: isMale ? 1.4 : 1.2,
-      vitaminB2: isMale ? 1.4 : 1.2,
-      vitaminB6: age >= 50 ? 1.6 : 1.4
-    }
+    isMicroOverride,
+    autoNutrients,
+    nutrients
   };
 }
 

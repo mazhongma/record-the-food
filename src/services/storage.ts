@@ -1,15 +1,18 @@
-import type {
-  AISettings,
-  DailyExercise,
-  FoodItem,
-  FoodLogEntry,
-  UserProfile
+import {
+  DEFAULT_FOOD_CATEGORIES,
+  type AISettings,
+  type DailyExercise,
+  type FoodCategory,
+  type FoodItem,
+  type FoodLogEntry,
+  type UserProfile
 } from '../types/nutrition';
 import type { ConsultMessage } from './aiConsult';
 
 const KEYS = {
   profile: 'fitbite_v1_profile',
   customFoods: 'fitbite_v1_custom_foods',
+  foodCategories: 'fitbite_v1_food_categories',
   presetOverrides: 'fitbite_v1_preset_overrides',
   hiddenPresets: 'fitbite_v1_hidden_presets',
   foodLastUsed: 'fitbite_v1_food_last_used',
@@ -76,6 +79,23 @@ export function loadCustomFoods(): FoodItem[] {
 
 export function saveCustomFoods(foods: FoodItem[]): boolean {
   return writeJson(KEYS.customFoods, foods);
+}
+
+export function loadFoodCategories(): FoodCategory[] {
+  const saved = readJson<FoodCategory[]>(KEYS.foodCategories, []);
+  if (!Array.isArray(saved) || saved.length === 0) {
+    return [...DEFAULT_FOOD_CATEGORIES];
+  }
+  const cleaned = saved.map((c) => String(c).trim()).filter(Boolean);
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)) : [...DEFAULT_FOOD_CATEGORIES];
+}
+
+export function saveFoodCategories(categories: FoodCategory[]): boolean {
+  const cleaned = categories.map((c) => String(c).trim()).filter(Boolean);
+  return writeJson(
+    KEYS.foodCategories,
+    cleaned.length > 0 ? Array.from(new Set(cleaned)) : [...DEFAULT_FOOD_CATEGORIES]
+  );
 }
 
 export function loadPresetOverrides(): Record<string, FoodItem> {
@@ -180,6 +200,7 @@ export interface BackupPayload {
   exportedAt: string;
   profile: UserProfile;
   customFoods: FoodItem[];
+  foodCategories?: FoodCategory[];
   presetOverrides?: Record<string, FoodItem>;
   hiddenPresets?: string[];
   foodLastUsed?: Record<string, number>;
@@ -194,6 +215,7 @@ export function exportAllData(): string {
     exportedAt: new Date().toISOString(),
     profile: loadProfile(),
     customFoods: loadCustomFoods(),
+    foodCategories: loadFoodCategories(),
     presetOverrides: loadPresetOverrides(),
     hiddenPresets: loadHiddenPresets(),
     foodLastUsed: loadFoodLastUsed(),
@@ -218,6 +240,9 @@ export function importAllData(jsonStr: string): BackupPayload {
   saveProfile({ ...DEFAULT_PROFILE, ...parsed.profile });
   saveCustomFoods(parsed.customFoods);
   saveLogs(parsed.logs);
+  if (Array.isArray(parsed.foodCategories) && parsed.foodCategories.length > 0) {
+    saveFoodCategories(parsed.foodCategories);
+  }
   if (parsed.presetOverrides && typeof parsed.presetOverrides === 'object') {
     savePresetOverrides(parsed.presetOverrides);
   }

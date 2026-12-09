@@ -1,22 +1,14 @@
-import type {
-  AIFoodRecognitionItem,
-  AIFoodRecognitionResult,
-  AIProviderPreset,
-  AISettings,
-  FoodCategory
-} from '../types/nutrition';
+import {
+  DEFAULT_FOOD_CATEGORIES,
+  type AIFoodRecognitionItem,
+  type AIFoodRecognitionResult,
+  type AIProviderPreset,
+  type AISettings,
+  type FoodCategory
+} from '../types/nutrition.ts';
 import { createEmptyNutrients, normalizeNutrientsWithAtwater } from '../utils/nutrition.ts';
 
-export const FOOD_CATEGORY_LIST: FoodCategory[] = [
-  '主食',
-  '肉蛋奶',
-  '蔬果',
-  '豆制品',
-  '坚果油脂',
-  '补剂饮品',
-  '家常菜',
-  '其他'
-];
+export const FOOD_CATEGORY_LIST: FoodCategory[] = [...DEFAULT_FOOD_CATEGORIES];
 
 const CATEGORY_ALIAS_RULES: { keywords: string[]; category: FoodCategory }[] = [
   {
@@ -69,24 +61,34 @@ const CATEGORY_ALIAS_RULES: { keywords: string[]; category: FoodCategory }[] = [
 ];
 
 /**
- * 将 AI 返回的分类或食物名称标准化为应用内置的 8 个 FoodCategory 之一
+ * 将 AI 返回的分类或食物名称标准化为可用分类列表中的一个
  */
-export function normalizeFoodCategory(rawCategory?: unknown, foodName = ''): FoodCategory {
+export function normalizeFoodCategory(
+  rawCategory?: unknown,
+  foodName = '',
+  availableCategories: FoodCategory[] = FOOD_CATEGORY_LIST
+): FoodCategory {
+  const categories = availableCategories.length > 0 ? availableCategories : FOOD_CATEGORY_LIST;
   const raw = typeof rawCategory === 'string' ? rawCategory.trim() : '';
-  if ((FOOD_CATEGORY_LIST as string[]).includes(raw)) {
-    return raw as FoodCategory;
+  if (raw && categories.includes(raw)) {
+    return raw;
   }
 
   for (const source of [raw, foodName.trim()]) {
     if (!source) continue;
+    for (const cat of categories) {
+      if (source.includes(cat) || (source.length >= 2 && cat.includes(source))) {
+        return cat;
+      }
+    }
     for (const rule of CATEGORY_ALIAS_RULES) {
-      if (rule.keywords.some((kw) => source.includes(kw))) {
+      if (rule.keywords.some((kw) => source.includes(kw)) && categories.includes(rule.category)) {
         return rule.category;
       }
     }
   }
 
-  return '其他';
+  return categories.includes('其他') ? '其他' : categories[categories.length - 1];
 }
 
 export const AI_PROVIDER_PRESETS: Record<
@@ -144,7 +146,9 @@ export const AI_PROVIDER_PRESETS: Record<
   }
 };
 
-const VISION_SYSTEM_PROMPT = `你是一位专业的中国注册营养师与健身饮食分析师。
+function buildVisionSystemPrompt(categories: FoodCategory[]): string {
+  const list = categories.length > 0 ? categories : FOOD_CATEGORY_LIST;
+  return `你是一位专业的中国注册营养师与健身饮食分析师。
 请识别图片中的每一种食物/菜品，估算可食部分的重量（克），判断它最贴合的食物分类，并给出该份重量的热量与营养成分估算。
 请严格只输出纯 JSON，不要包含额外解释文字，字段格式如下：
 {
@@ -152,7 +156,7 @@ const VISION_SYSTEM_PROMPT = `你是一位专业的中国注册营养师与健�
   "items": [
     {
       "name": "食物名称（中文）",
-      "category": "从 主食 / 肉蛋奶 / 蔬果 / 豆制品 / 坚果油脂 / 补剂饮品 / 家常菜 / 其他 中选一个最贴切的",
+      "category": "从 ${list.join(' / ')} 中选一个最贴切的",
       "estimatedGrams": 150,
       "servingLabel": "份",
       "servings": 1,
@@ -181,6 +185,7 @@ const VISION_SYSTEM_PROMPT = `你是一位专业的中国注册营养师与健�
   ]
 }
 注意：nutrients 中所有数值必须对应 estimatedGrams 这整份的实际含量（不是每100克），单位分别为 kcal/g/mg/μg，缺省可填 0。`;
+}
 
 /**
  * 将手机拍摄的大图压缩为合适尺寸，节省流量和本地存储空间
@@ -242,7 +247,8 @@ function extractJsonPayload(rawText: string): unknown {
 async function callVisionApi(
   imageDataUrl: string,
   userText: string,
-  settings: AISettings
+  settings: AISettings,
+  categories: FoodCategory[] = FOOD_CATEGORY_LIST
 ): Promise<AIFoodRecognitionResult> {
   if (!settings.apiKey.trim()) {
     throw new Error('尚未填写大模型 API Key，请先到“我的设置”中配置');
@@ -262,7 +268,7 @@ async function callVisionApi(
       model: settings.model.trim(),
       temperature: 0.2,
       messages: [
-        { role: 'system', content: VISION_SYSTEM_PROMPT },
+        { role: 'system', content: buildVisionSystemPrompt(categories) },
         {
           role: 'user',
           content: [
@@ -310,7 +316,7 @@ async function callVisionApi(
     const rawNutrients = createEmptyNutrients(item.nutrients || {});
     return {
       name,
-      category: normalizeFoodCategory(item.category, name),
+      category: normalizeFoodCategory(item.category, name, categories),
       estimatedGrams,
       servingLabel: String(item.servingLabel || '份').trim() || '份',
       servings: Math.max(0.1, Number(item.servings) || 1),
@@ -328,12 +334,13 @@ async function callVisionApi(
 export async function recognizeFoodFromImage(
   imageDataUrl: string,
   settings: AISettings,
-  userHint = ''
+  userHint = '',
+  categories: FoodCategory[] = FOOD_CATEGORY_LIST
 ): Promise<AIFoodRecognitionResult> {
   const userText = userHint.trim()
     ? `请分析这张餐食照片。用户补充说明：${userHint.trim()}`
     : '请分析这张餐食照片中的食物种类、估算重量和营养成分。';
-  return callVisionApi(imageDataUrl, userText, settings);
+  return callVisionApi(imageDataUrl, userText, settings, categories);
 }
 
 export async function refineFoodRecognition(params: {
@@ -349,8 +356,15 @@ export async function refineFoodRecognition(params: {
   }[];
   followUpNote: string;
   settings: AISettings;
+  categories?: FoodCategory[];
 }): Promise<AIFoodRecognitionResult> {
-  const { imageDataUrl, previousItems, followUpNote, settings } = params;
+  const {
+    imageDataUrl,
+    previousItems,
+    followUpNote,
+    settings,
+    categories = FOOD_CATEGORY_LIST
+  } = params;
   if (!followUpNote.trim()) {
     throw new Error('请先输入补充说明再让 AI 重新判断');
   }
@@ -362,5 +376,5 @@ ${JSON.stringify(previousItems)}
 
 请结合原图与用户的补充说明，重新修正菜品名称、食物分类（category）、估算重量与各项营养成分（未提及修改的菜品请尽量保持稳定），并按原 JSON 格式输出更新后的完整清单，在 summary 中简要说明你做了哪些调整。`;
 
-  return callVisionApi(imageDataUrl, userText, settings);
+  return callVisionApi(imageDataUrl, userText, settings, categories);
 }

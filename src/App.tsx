@@ -29,6 +29,7 @@ import {
   loadConsultMessages,
   loadCustomFoods,
   loadDailyExercises,
+  loadFoodCategories,
   loadFoodLastUsed,
   loadHiddenPresets,
   loadLogs,
@@ -39,6 +40,7 @@ import {
   saveConsultMessages,
   saveCustomFoods,
   saveDailyExercises,
+  saveFoodCategories,
   saveFoodLastUsed,
   saveHiddenPresets,
   saveLogs,
@@ -48,6 +50,7 @@ import {
 import type {
   AISettings,
   DailyExercise,
+  FoodCategory,
   FoodItem,
   FoodLogEntry,
   NutrientKey,
@@ -55,6 +58,7 @@ import type {
   UserProfile
 } from './types/nutrition';
 import {
+  calculateAutoExerciseBurn,
   calculateDailyTargets,
   getTodayDateStr,
   sortFoodsByLastUsed,
@@ -105,9 +109,11 @@ export default function App() {
     foodId: '',
     seq: 0
   });
+  const [microSettingsSeq, setMicroSettingsSeq] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
+  const [foodCategories, setFoodCategories] = useState<FoodCategory[]>(loadFoodCategories);
   const [presetOverrides, setPresetOverrides] =
     useState<Record<string, FoodItem>>(loadPresetOverrides);
   const [hiddenPresets, setHiddenPresets] = useState<string[]>(loadHiddenPresets);
@@ -150,6 +156,10 @@ export default function App() {
   const targets = useMemo(
     () => calculateDailyTargets(profile, todayExercise),
     [profile, todayExercise]
+  );
+  const autoExerciseBurn = useMemo(
+    () => calculateAutoExerciseBurn(profile.weightKg, todayExercise),
+    [profile.weightKg, todayExercise]
   );
 
   const selectedDayTotalCalories = useMemo(() => {
@@ -198,9 +208,19 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenMicroSettings = () => {
+    setMicroSettingsSeq((prev) => prev + 1);
+    setActiveTab('settings');
+  };
+
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
     saveProfile(next);
+  };
+
+  const handleUpdateCategories = (next: FoodCategory[]) => {
+    setFoodCategories(next);
+    saveFoodCategories(next);
   };
 
   const handleSwitchMode = (mode: NutrientMode) => {
@@ -340,6 +360,7 @@ export default function App() {
   const handleDataImported = () => {
     setProfile(loadProfile());
     setCustomFoods(loadCustomFoods());
+    setFoodCategories(loadFoodCategories());
     setPresetOverrides(loadPresetOverrides());
     setHiddenPresets(loadHiddenPresets());
     setFoodLastUsed(loadFoodLastUsed());
@@ -409,6 +430,7 @@ export default function App() {
             selectedDate={selectedDate}
             onChangeDate={setSelectedDate}
             exercise={todayExercise}
+            autoExerciseBurn={autoExerciseBurn}
             onUpdateExercise={handleUpdateExercise}
             cheatDays={cheatDays}
             cheatCountdown={cheatCountdown}
@@ -430,6 +452,7 @@ export default function App() {
             onEditFoodInLibrary={handleEditFoodInLibrary}
             onDeleteLog={handleDeleteLog}
             onGoToLog={openLogTab}
+            onEditMicroTargets={handleOpenMicroSettings}
           />
         )}
 
@@ -438,6 +461,7 @@ export default function App() {
             key={logSessionKey}
             selectedDate={selectedDate}
             allFoods={allFoods}
+            categories={foodCategories}
             foodLastUsed={foodLastUsed}
             nutrientMode={profile.nutrientMode}
             aiSettings={aiSettings}
@@ -493,6 +517,7 @@ export default function App() {
         {activeTab === 'library' && (
           <FoodLibraryTab
             allFoods={allFoods}
+            categories={foodCategories}
             foodLastUsed={foodLastUsed}
             hiddenPresetCount={hiddenPresets.length}
             autoEditFoodId={libraryEditNav.foodId}
@@ -508,8 +533,11 @@ export default function App() {
             profile={profile}
             targets={targets}
             aiSettings={aiSettings}
+            categories={foodCategories}
+            focusMicroSignal={microSettingsSeq}
             onUpdateProfile={handleUpdateProfile}
             onUpdateAISettings={handleUpdateAISettings}
+            onUpdateCategories={handleUpdateCategories}
             onDataImported={handleDataImported}
           />
         )}
