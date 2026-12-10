@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   FileText,
@@ -12,6 +14,7 @@ import type {
   AISettings,
   DailyExercise,
   FoodLogEntry,
+  NutrientKey,
   UserProfile
 } from '../types/nutrition';
 import {
@@ -20,9 +23,17 @@ import {
 } from '../services/aiSummary';
 import { exportTextFile } from '../utils/fileExport';
 import {
+  MINERAL_NUTRIENT_KEYS,
+  NUTRIENT_METADATA,
+  VITAMIN_NUTRIENT_KEYS,
+  formatNutrientValue
+} from '../utils/nutrition';
+import {
   buildDailySeries,
   buildMonthStats,
-  getMonthlyReminderInfo
+  computeTrendMetricAverage,
+  getMonthlyReminderInfo,
+  type TrendChartMetric
 } from '../utils/trends';
 import { MarkdownView } from './MarkdownView';
 
@@ -37,15 +48,35 @@ interface TrendsTabProps {
   onGoToSettings: () => void;
 }
 
-type ChartMetric = 'calories' | 'protein' | 'carbs' | 'fat' | 'exerciseBurn';
-
-const METRIC_OPTIONS: { value: ChartMetric; label: string; unit: string; color: string }[] = [
-  { value: 'calories', label: '热量摄入 vs 消耗', unit: 'kcal', color: '#1f8f5f' },
-  { value: 'protein', label: '蛋白质', unit: 'g', color: '#5876f2' },
-  { value: 'carbs', label: '碳水', unit: 'g', color: '#e9a23b' },
-  { value: 'fat', label: '脂肪', unit: 'g', color: '#ec6a58' },
-  { value: 'exerciseBurn', label: '运动消耗', unit: 'kcal', color: '#9278e6' }
+const METRIC_OPTIONS: {
+  value: TrendChartMetric;
+  label: string;
+  shortLabel: string;
+  unit: string;
+  color: string;
+  decimals: number;
+}[] = [
+  { value: 'calories', label: '热量摄入 vs 消耗', shortLabel: '热量', unit: 'kcal', color: '#1f8f5f', decimals: 0 },
+  { value: 'protein', label: '蛋白质', shortLabel: '蛋白质', unit: 'g', color: '#5876f2', decimals: 1 },
+  { value: 'carbs', label: '碳水', shortLabel: '碳水', unit: 'g', color: '#e9a23b', decimals: 1 },
+  { value: 'fat', label: '脂肪', shortLabel: '脂肪', unit: 'g', color: '#ec6a58', decimals: 1 },
+  { value: 'fiber', label: '膳食纤维', shortLabel: '膳食纤维', unit: 'g', color: '#2ea3a3', decimals: 1 },
+  { value: 'sodium', label: '钠', shortLabel: '钠', unit: 'mg', color: '#d97706', decimals: 0 },
+  { value: 'exerciseBurn', label: '运动消耗', shortLabel: '运动消耗', unit: 'kcal', color: '#9278e6', decimals: 0 }
 ];
+
+const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+function formatMetricValue(val: number, decimals: number): string {
+  if (!Number.isFinite(val)) return '0';
+  return decimals === 0 ? String(Math.round(val)) : String(Number(val.toFixed(decimals)));
+}
+
+function getWeekdayLabel(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return `周${WEEK_LABELS[dt.getDay()]}`;
+}
 
 export function TrendsTab({
   selectedDate,
@@ -58,9 +89,12 @@ export function TrendsTab({
   onGoToSettings
 }: TrendsTabProps) {
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
-  const [metric, setMetric] = useState<ChartMetric>('calories');
-  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(false);
+  const [metric, setMetric] = useState<TrendChartMetric>('calories');
+  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(true);
   const [activeIdx, setActiveIdx] = useState<number>(6);
+  const [showMicroDetail, setShowMicroDetail] = useState<boolean>(
+    () => profile.nutrientMode === 'full'
+  );
 
   const reminder = useMemo(() => getMonthlyReminderInfo(todayDate), [todayDate]);
   const [summaryMonth, setSummaryMonth] = useState<string>(reminder.targetMonth);
@@ -116,22 +150,29 @@ export function TrendsTab({
   }, [series]);
 
   const metricMeta = METRIC_OPTIONS.find((m) => m.value === metric)!;
-  const activePoint = series[Math.min(activeIdx, series.length - 1)] ?? series[series.length - 1];
+  const activeMetricAvg = useMemo(
+    () => computeTrendMetricAverage(series, metric),
+    [series, metric]
+  );
+  const activePoint =
+    series.length > 0
+      ? (series[Math.min(activeIdx, series.length - 1)] ?? series[series.length - 1])
+      : undefined;
 
   // SVG 坐标计算
   const svgW = 420;
-  const svgH = 190;
-  const padL = 38;
-  const padR = 14;
-  const padT = 16;
+  const svgH = 204;
+  const padL = 40;
+  const padR = 18;
+  const padT = 24;
   const padB = 28;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
 
-  const { primaryPoints, secondaryPoints, yTicks } = useMemo(() => {
+  const { primaryPoints, secondaryPoints, yTicks, avgLineY } = useMemo(() => {
     const vals = series.map((p) => p[metric]);
     const refVals = metric === 'calories' ? series.map((p) => p.tdee) : [];
-    const rawMax = Math.max(10, ...vals, ...refVals);
+    const rawMax = Math.max(10, ...vals, ...refVals, activeMetricAvg);
     const maxV = Math.ceil((rawMax * 1.15) / 10) * 10;
 
     const toX = (i: number) =>
@@ -149,8 +190,13 @@ export function TrendsTab({
       y: toY(maxV * ratio)
     }));
 
-    return { primaryPoints: p1, secondaryPoints: p2, yTicks: ticks };
-  }, [series, metric, plotW, plotH]);
+    return {
+      primaryPoints: p1,
+      secondaryPoints: p2,
+      yTicks: ticks,
+      avgLineY: activeMetricAvg > 0 && series.length > 0 ? toY(activeMetricAvg) : null
+    };
+  }, [series, metric, activeMetricAvg, plotW, plotH]);
 
   const toPolylineStr = (pts: { x: number; y: number }[]) =>
     pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
@@ -254,7 +300,7 @@ export function TrendsTab({
         <div className="chart-legend">
           <span>
             <span className="legend-dot" style={{ background: metricMeta.color }} />
-            {metric === 'calories' ? '实际摄入 (kcal)' : `${metricMeta.label} (${metricMeta.unit})`}
+            {metric === 'calories' ? '实际摄入 (kcal)' : `${metricMeta.shortLabel} (${metricMeta.unit})`}
           </span>
           {metric === 'calories' && (
             <span>
@@ -262,6 +308,18 @@ export function TrendsTab({
               每日总消耗 TDEE (kcal)
             </span>
           )}
+          <span>
+            <span
+              style={{
+                display: 'inline-block',
+                width: 14,
+                borderTop: '2px dashed #374151',
+                verticalAlign: 'middle'
+              }}
+            />
+            周期平均{metricMeta.shortLabel}：{formatMetricValue(activeMetricAvg, metricMeta.decimals)}{' '}
+            {metricMeta.unit}
+          </span>
           {cheatCountInRange > 0 && !excludeCheatDays && (
             <span>
               <span className="legend-dot" style={{ background: '#7c62c9' }} />
@@ -282,145 +340,380 @@ export function TrendsTab({
           />
         </label>
 
-        <div className="chart-wrap">
-          <svg viewBox={`0 0 ${svgW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
-            {yTicks.map((tick) => (
-              <g key={tick.val}>
-                <line
-                  x1={padL}
-                  y1={tick.y}
-                  x2={svgW - padR}
-                  y2={tick.y}
-                  stroke="#e5e7eb"
-                  strokeDasharray="3 3"
+        {series.length === 0 ? (
+          <div className="empty-state" style={{ padding: '20px 12px' }}>
+            当前周期内所有天数均已标为放纵日，取消上方「剔除放纵日」勾选即可查看完整曲线。
+          </div>
+        ) : (
+          <div className="chart-wrap">
+            <svg viewBox={`0 0 ${svgW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+              {yTicks.map((tick) => (
+                <g key={tick.val}>
+                  <line
+                    x1={padL}
+                    y1={tick.y}
+                    x2={svgW - padR}
+                    y2={tick.y}
+                    stroke="#e5e7eb"
+                    strokeDasharray="3 3"
+                  />
+                  <text
+                    x={padL - 5}
+                    y={tick.y + 4}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="#6b7280"
+                  >
+                    {tick.val}
+                  </text>
+                </g>
+              ))}
+
+              {areaPathStr && (
+                <path d={areaPathStr} fill={metricMeta.color} fillOpacity="0.12" />
+              )}
+
+              {secondaryPoints.length > 0 && (
+                <polyline
+                  fill="none"
+                  stroke="#9aa0a8"
+                  strokeWidth="2"
+                  strokeDasharray="5 4"
+                  points={toPolylineStr(secondaryPoints)}
                 />
-                <text
-                  x={padL - 5}
-                  y={tick.y + 4}
-                  textAnchor="end"
-                  fontSize="10"
-                  fill="#6b7280"
-                >
-                  {tick.val}
-                </text>
-              </g>
-            ))}
+              )}
 
-            {areaPathStr && (
-              <path d={areaPathStr} fill={metricMeta.color} fillOpacity="0.12" />
-            )}
+              {avgLineY !== null && (
+                <g>
+                  <line
+                    x1={padL}
+                    y1={avgLineY}
+                    x2={svgW - padR}
+                    y2={avgLineY}
+                    stroke="#374151"
+                    strokeOpacity="0.85"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                  />
+                  <text
+                    x={svgW - padR}
+                    y={avgLineY > padT + 14 ? avgLineY - 5 : avgLineY + 12}
+                    textAnchor="end"
+                    fontSize="9.5"
+                    fontWeight="700"
+                    fill="#374151"
+                    style={{
+                      paintOrder: 'stroke',
+                      stroke: '#ffffff',
+                      strokeWidth: 3,
+                      strokeLinejoin: 'round'
+                    }}
+                  >
+                    均值 {formatMetricValue(activeMetricAvg, metricMeta.decimals)}
+                    {metricMeta.unit}
+                  </text>
+                </g>
+              )}
 
-            {secondaryPoints.length > 0 && (
               <polyline
                 fill="none"
-                stroke="#9aa0a8"
-                strokeWidth="2"
-                strokeDasharray="5 4"
-                points={toPolylineStr(secondaryPoints)}
+                stroke={metricMeta.color}
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={toPolylineStr(primaryPoints)}
               />
-            )}
 
-            <polyline
-              fill="none"
-              stroke={metricMeta.color}
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              points={toPolylineStr(primaryPoints)}
-            />
-
-            {primaryPoints.map((pt, idx) => {
-              const isSelected = idx === activeIdx;
-              const showLabel =
-                rangeDays === 7 || idx === 0 || idx === series.length - 1 || idx % 7 === 0;
-              return (
-                <g key={series[idx].date}>
-                  {showLabel && (
-                    <text
-                      x={pt.x}
-                      y={svgH - 7}
-                      textAnchor="middle"
-                      fontSize="9.5"
-                      fill="#6b7280"
-                    >
-                      {series[idx].shortLabel}
-                    </text>
-                  )}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? 5.4 : series[idx].isCheatDay ? 4.4 : rangeDays === 7 ? 3.8 : 2.6}
-                    fill={
-                      isSelected
-                        ? '#ffffff'
-                        : series[idx].isCheatDay
-                          ? '#7c62c9'
-                          : metricMeta.color
-                    }
-                    stroke={series[idx].isCheatDay ? '#7c62c9' : metricMeta.color}
-                    strokeWidth={isSelected || series[idx].isCheatDay ? 2.4 : 1}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setActiveIdx(idx)}
-                  />
-                  {/* 放大点击热区，方便手机触控点选 */}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={12}
-                    fill="transparent"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setActiveIdx(idx)}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-
-        {activePoint && (
-          <div
-            style={{
-              background: '#f6f7f3',
-              borderRadius: 12,
-              padding: '9px 12px',
-              fontSize: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3
-            }}
-          >
-            <div style={{ fontWeight: 700, fontSize: 13 }}>
-              {activePoint.date}{' '}
-              {activePoint.isCheatDay && <span className="tag tag-cheat">放纵餐日</span>}{' '}
-              <span className="muted-text" style={{ fontWeight: 400 }}>
-                （点曲线圆点可切换查看当天）
-              </span>
-            </div>
-            <div>
-              摄入 <strong>{activePoint.calories}</strong> kcal · 总消耗{' '}
-              <strong>{activePoint.tdee}</strong> kcal · 运动{' '}
-              <strong>{activePoint.exerciseMinutes}</strong> 分钟（{activePoint.exerciseBurn} kcal）
-            </div>
-            <div className="muted-text">
-              蛋白 {activePoint.protein}g · 碳水 {activePoint.carbs}g · 脂肪 {activePoint.fat}g
-            </div>
+              {primaryPoints.map((pt, idx) => {
+                const isSelected = idx === activeIdx;
+                const showLabel =
+                  rangeDays === 7 || idx === 0 || idx === series.length - 1 || idx % 7 === 0;
+                const valueAnchor =
+                  idx === 0 ? 'start' : idx === primaryPoints.length - 1 ? 'end' : 'middle';
+                return (
+                  <g key={series[idx].date}>
+                    {showLabel && (
+                      <text
+                        x={pt.x}
+                        y={svgH - 7}
+                        textAnchor="middle"
+                        fontSize="9.5"
+                        fill="#6b7280"
+                      >
+                        {series[idx].shortLabel}
+                      </text>
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={isSelected ? 5.4 : series[idx].isCheatDay ? 4.4 : rangeDays === 7 ? 3.8 : 2.6}
+                      fill={
+                        isSelected
+                          ? '#ffffff'
+                          : series[idx].isCheatDay
+                            ? '#7c62c9'
+                            : metricMeta.color
+                      }
+                      stroke={series[idx].isCheatDay ? '#7c62c9' : metricMeta.color}
+                      strokeWidth={isSelected || series[idx].isCheatDay ? 2.4 : 1}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setActiveIdx(idx)}
+                    />
+                    {rangeDays === 7 && (
+                      <text
+                        x={pt.x}
+                        y={Math.max(padT - 8, pt.y - 8)}
+                        textAnchor={valueAnchor}
+                        fontSize="9.5"
+                        fontWeight={isSelected ? '700' : '600'}
+                        fill={isSelected ? '#16191d' : '#4b5563'}
+                        style={{
+                          paintOrder: 'stroke',
+                          stroke: '#ffffff',
+                          strokeWidth: 3,
+                          strokeLinejoin: 'round',
+                          pointerEvents: 'none'
+                        }}
+                      >
+                        {formatMetricValue(pt.val, metricMeta.decimals)}
+                      </text>
+                    )}
+                    {/* 放大点击热区，方便手机触控点选 */}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={13}
+                      fill="transparent"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setActiveIdx(idx)}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
           </div>
         )}
 
+        {activePoint && (() => {
+          const calPct =
+            activePoint.targetCalories > 0
+              ? Math.round((activePoint.calories / activePoint.targetCalories) * 100)
+              : 0;
+          const netBalance = activePoint.calories - activePoint.tdee;
+          const coreKeys: NutrientKey[] = ['protein', 'carbs', 'fat', 'fiber', 'sodium'];
+          return (
+            <div
+              style={{
+                background: '#f6f7f3',
+                border: '1px solid var(--line)',
+                borderRadius: 14,
+                padding: '11px 12px',
+                fontSize: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 9
+              }}
+            >
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13.5 }}>
+                    {activePoint.date}（{getWeekdayLabel(activePoint.date)}）
+                  </strong>
+                  <span className="tag">
+                    {activePoint.entryCount > 0 ? `共 ${activePoint.entryCount} 条记录` : '暂无饮食记录'}
+                  </span>
+                  {activePoint.isCheatDay && <span className="tag tag-cheat">放纵餐日</span>}
+                </div>
+                <span className="muted-text">点击曲线圆点切换日期</span>
+              </div>
+
+              <div className="row-2" style={{ gap: 8 }}>
+                <div
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 10,
+                    padding: '7px 9px',
+                    border: '1px solid var(--line)'
+                  }}
+                >
+                  <div className="muted-text" style={{ fontSize: 11 }}>
+                    当日热量摄入 / 目标
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                    {activePoint.calories} / {activePoint.targetCalories} kcal
+                    <span className="muted-text" style={{ fontWeight: 500, marginLeft: 4 }}>
+                      （{calPct}%）
+                    </span>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 10,
+                    padding: '7px 9px',
+                    border: '1px solid var(--line)'
+                  }}
+                >
+                  <div className="muted-text" style={{ fontSize: 11 }}>
+                    总消耗 TDEE / 净收支
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                    {activePoint.tdee} kcal ·{' '}
+                    <span style={{ color: netBalance <= 0 ? 'var(--accent-ink)' : 'var(--danger)' }}>
+                      {netBalance <= 0 ? `缺口 ${Math.abs(netBalance)}` : `盈余 +${netBalance}`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: 10,
+                  padding: '7px 9px',
+                  border: '1px solid var(--line)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap'
+                }}
+              >
+                <span className="muted-text">
+                  基础代谢 {activePoint.bmr} + 日常 {Math.max(0, activePoint.baseBurn - activePoint.bmr)} + 运动{' '}
+                  {activePoint.exerciseBurn} kcal
+                </span>
+                <span style={{ fontWeight: 600 }}>
+                  {activePoint.exerciseMinutes > 0 || activePoint.exerciseBurn > 0
+                    ? `${activePoint.exerciseLabel ?? '运动'} · ${activePoint.exerciseMinutes}分钟 · -${activePoint.exerciseBurn} kcal`
+                    : '未记录运动'}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: 6
+                }}
+              >
+                {coreKeys.map((key) => {
+                  const meta = NUTRIENT_METADATA.find((m) => m.key === key)!;
+                  const isActiveMetric = key === metric;
+                  return (
+                    <div
+                      key={key}
+                      style={{
+                        background: '#ffffff',
+                        borderRadius: 10,
+                        padding: '6px 8px',
+                        border: isActiveMetric ? `1.5px solid ${metricMeta.color}` : '1px solid var(--line)'
+                      }}
+                    >
+                      <div className="muted-text" style={{ fontSize: 11 }}>
+                        {meta.label.replace('（建议上限）', '')}
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 12.5, marginTop: 1 }}>
+                        {formatNutrientValue(key, activePoint.nutrients[key])}
+                        <span className="muted-text" style={{ fontWeight: 400, fontSize: 11 }}>
+                          /{formatNutrientValue(key, activePoint.targets[key])}
+                          {meta.unit}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setShowMicroDetail((v) => !v)}
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 10,
+                    padding: '6px 8px',
+                    border: '1px solid var(--line)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    alignItems: 'flex-start',
+                    color: 'var(--accent-ink)',
+                    fontWeight: 600,
+                    fontSize: 11.5
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    12 项微元素
+                    {showMicroDetail ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </span>
+                  <span className="muted-text" style={{ fontSize: 10.5, fontWeight: 400 }}>
+                    {showMicroDetail ? '点击收起' : '点击展开'}
+                  </span>
+                </button>
+              </div>
+
+              {showMicroDetail && (
+                <div
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 10,
+                    padding: '8px 10px',
+                    border: '1px solid var(--line)',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: '6px 10px'
+                  }}
+                >
+                  {[...MINERAL_NUTRIENT_KEYS, ...VITAMIN_NUTRIENT_KEYS].map((key) => {
+                    const meta = NUTRIENT_METADATA.find((m) => m.key === key)!;
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontSize: 11.5
+                        }}
+                      >
+                        <span className="muted-text">{meta.label}</span>
+                        <span>
+                          <strong>{formatNutrientValue(key, activePoint.nutrients[key])}</strong>
+                          <span className="muted-text">
+                            /{formatNutrientValue(key, activePoint.targets[key])}
+                            {meta.unit}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         <div className="row-2">
           <div className="macro-box">
-            <span className="macro-name">近 {rangeDays} 天记录天数</span>
+            <span className="macro-name">
+              近 {rangeDays} 天有效记录{excludeCheatDays ? '（已剔除放纵日）' : ''}
+            </span>
             <span className="macro-val">
-              {periodStats.loggedDays} / {rangeDays} 天
+              {periodStats.loggedDays} / {series.length} 天
+            </span>
+          </div>
+          <div className="macro-box" style={{ borderColor: metricMeta.color }}>
+            <span className="macro-name">
+              周期平均{metricMeta.shortLabel}（{metric === 'exerciseBurn' ? '有运动日' : '有记录日'}）
+            </span>
+            <span className="macro-val">
+              {formatMetricValue(activeMetricAvg, metricMeta.decimals)} {metricMeta.unit}
             </span>
           </div>
           <div className="macro-box">
-            <span className="macro-name">日均摄入（有记录日）</span>
-            <span className="macro-val">{periodStats.avgCal} kcal</span>
-          </div>
-          <div className="macro-box">
-            <span className="macro-name">日均蛋白质</span>
-            <span className="macro-val">{periodStats.avgProtein} g</span>
+            <span className="macro-name">日均热量 / 蛋白质</span>
+            <span className="macro-val">
+              {periodStats.avgCal} kcal · {periodStats.avgProtein} g
+            </span>
           </div>
           <div className="macro-box">
             <span className="macro-name">运动天数 / 累计消耗</span>

@@ -29,6 +29,7 @@ import {
   buildMonthStats,
   buildNutrientPieStats,
   buildYesterdayRecap,
+  computeTrendMetricAverage,
   getMonthlyReminderInfo
 } from '../src/utils/trends.ts';
 
@@ -554,5 +555,100 @@ assert.throws(
   () => parseAndNormalizeFoodResult('这不是 JSON'),
   /有效 JSON/
 );
+
+// 20. 验证趋势每日全量字段（sodium/entryCount/exerciseLabel/nutrients/targets）与周期均值算法
+const trendLogs = [
+  {
+    id: 'tr-1',
+    date: '2026-12-08',
+    mealType: 'lunch' as const,
+    foodName: '米饭鸡胸',
+    source: 'preset' as const,
+    inputMode: 'grams' as const,
+    quantity: 300,
+    gramsPerServing: 300,
+    servingLabel: '份',
+    totalGrams: 300,
+    nutrients: createEmptyNutrients({
+      calories: 520,
+      protein: 42,
+      carbs: 65,
+      fat: 8,
+      fiber: 5,
+      sodium: 680,
+      vitaminC: 25
+    }),
+    createdAt: 1
+  },
+  {
+    id: 'tr-2',
+    date: '2026-12-09',
+    mealType: 'dinner' as const,
+    foodName: '牛肉面',
+    source: 'preset' as const,
+    inputMode: 'grams' as const,
+    quantity: 450,
+    gramsPerServing: 450,
+    servingLabel: '碗',
+    totalGrams: 450,
+    nutrients: createEmptyNutrients({
+      calories: 680,
+      protein: 32,
+      carbs: 95,
+      fat: 18,
+      fiber: 4,
+      sodium: 1420,
+      vitaminC: 15
+    }),
+    createdAt: 2
+  },
+  {
+    id: 'tr-3-cheat',
+    date: '2026-12-10',
+    mealType: 'dinner' as const,
+    foodName: '放纵炸鸡',
+    source: 'ai' as const,
+    inputMode: 'grams' as const,
+    quantity: 400,
+    gramsPerServing: 400,
+    servingLabel: '份',
+    totalGrams: 400,
+    nutrients: createEmptyNutrients({
+      calories: 1400,
+      protein: 50,
+      carbs: 110,
+      fat: 80,
+      sodium: 2400
+    }),
+    createdAt: 3
+  }
+];
+const trendExercises = {
+  '2026-12-09': { exercised: true, exerciseType: 'jogging' as const, durationMinutes: 40 }
+};
+const raw7 = buildDailySeries(
+  '2026-12-10',
+  7,
+  trendLogs,
+  trendExercises,
+  baseProfile,
+  { '2026-12-10': true }
+);
+assert.equal(raw7.length, 7);
+const dayDec09 = raw7.find((p) => p.date === '2026-12-09')!;
+assert.equal(dayDec09.sodium, 1420);
+assert.equal(dayDec09.entryCount, 1);
+assert.equal(dayDec09.exerciseLabel, '慢跑 / 有氧跑');
+assert.equal(dayDec09.nutrients.vitaminC, 15);
+assert.ok(dayDec09.targets.calories > 0);
+
+// 默认剔除放纵日：碳水只按 12-08 (65g) 与 12-09 (95g) 两个有记录日平均 => 80g
+const filteredSeries = raw7.filter((p) => !p.isCheatDay);
+assert.equal(computeTrendMetricAverage(filteredSeries, 'carbs'), 80);
+assert.equal(computeTrendMetricAverage(filteredSeries, 'calories'), 600);
+assert.equal(computeTrendMetricAverage(filteredSeries, 'sodium'), 1050);
+assert.equal(computeTrendMetricAverage(filteredSeries, 'exerciseBurn'), dayDec09.exerciseBurn);
+// 不剔除放纵日时碳水均值包含 110g => (65+95+110)/3 = 90g
+assert.equal(computeTrendMetricAverage(raw7, 'carbs'), 90);
 
 console.log('All nutrition algorithm tests passed!');

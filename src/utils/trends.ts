@@ -3,14 +3,25 @@ import type {
   FoodItem,
   FoodLogEntry,
   NutrientKey,
+  NutrientValues,
   UserProfile
 } from '../types/nutrition';
 import {
+  EXERCISE_OPTIONS,
   NUTRIENT_METADATA,
   calculateDailyTargets,
   shiftDateStr,
   sumNutrients
 } from './nutrition.ts';
+
+export type TrendChartMetric =
+  | 'calories'
+  | 'protein'
+  | 'carbs'
+  | 'fat'
+  | 'fiber'
+  | 'sodium'
+  | 'exerciseBurn';
 
 export interface DailyTrendPoint {
   date: string;
@@ -20,10 +31,17 @@ export interface DailyTrendPoint {
   carbs: number;
   fat: number;
   fiber: number;
+  sodium: number;
   tdee: number;
+  bmr: number;
+  baseBurn: number;
   targetCalories: number;
   exerciseBurn: number;
   exerciseMinutes: number;
+  exerciseLabel?: string;
+  entryCount: number;
+  nutrients: NutrientValues;
+  targets: NutrientValues;
   hasLogs: boolean;
   isCheatDay: boolean;
 }
@@ -128,6 +146,9 @@ export function buildDailySeries(
     const total = sumNutrients(dayLogs.map((l) => l.nutrients));
     const exercise = dailyExercises[date];
     const targets = calculateDailyTargets(profile, exercise);
+    const exerciseLabel = exercise?.exercised
+      ? EXERCISE_OPTIONS.find((item) => item.value === exercise.exerciseType)?.label ?? '运动'
+      : undefined;
 
     points.push({
       date,
@@ -137,15 +158,46 @@ export function buildDailySeries(
       carbs: total.carbs,
       fat: total.fat,
       fiber: total.fiber,
+      sodium: total.sodium,
       tdee: targets.tdee,
+      bmr: targets.bmr,
+      baseBurn: targets.baseBurn,
       targetCalories: targets.nutrients.calories,
       exerciseBurn: targets.exerciseBurn,
       exerciseMinutes: exercise?.exercised ? exercise.durationMinutes : 0,
+      exerciseLabel,
+      entryCount: dayLogs.length,
+      nutrients: total,
+      targets: targets.nutrients,
       hasLogs: dayLogs.length > 0,
       isCheatDay: Boolean(cheatDays[date])
     });
   }
   return points;
+}
+
+/**
+ * 计算当前趋势周期内选中指标的平均值：
+ * 饮食类指标按有饮食记录日统计，运动消耗按有运动打卡日统计。
+ */
+export function computeTrendMetricAverage(
+  series: DailyTrendPoint[],
+  metric: TrendChartMetric
+): number {
+  if (metric === 'exerciseBurn') {
+    const activeEx = series.filter((p) => p.exerciseBurn > 0 || p.exerciseMinutes > 0);
+    if (activeEx.length === 0) return 0;
+    return Math.round(activeEx.reduce((sum, p) => sum + p.exerciseBurn, 0) / activeEx.length);
+  }
+
+  const activeLogs = series.filter((p) => p.hasLogs);
+  if (activeLogs.length === 0) return 0;
+  const total = activeLogs.reduce((sum, p) => sum + (p[metric] || 0), 0);
+  const rawAvg = total / activeLogs.length;
+  if (metric === 'calories' || metric === 'sodium') {
+    return Math.round(rawAvg);
+  }
+  return Math.round(rawAvg * 10) / 10;
 }
 
 export interface YesterdayRecap {
