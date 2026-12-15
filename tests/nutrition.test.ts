@@ -22,7 +22,8 @@ import {
   normalizeNutrientsWithAtwater,
   scaleNutrients,
   sortFoodsByLastUsed,
-  sumNutrients
+  sumNutrients,
+  updateFoodLogEntryPortion
 } from '../src/utils/nutrition.ts';
 import {
   buildDailySeries,
@@ -650,5 +651,18 @@ assert.equal(computeTrendMetricAverage(filteredSeries, 'sodium'), 1050);
 assert.equal(computeTrendMetricAverage(filteredSeries, 'exerciseBurn'), dayDec09.exerciseBurn);
 // 不剔除放纵日时碳水均值包含 110g => (65+95+110)/3 = 90g
 assert.equal(computeTrendMetricAverage(raw7, 'carbs'), 90);
+
+// 21. 验证编辑单条已记饮食记录的份量等比重算
+const sampleEntry = trendLogs[0]; // 300g, 520kcal, 42g 蛋白, 65g 碳水
+const scaledHalf = updateFoodLogEntryPortion(sampleEntry, 'grams', 150);
+assert.equal(scaledHalf.totalGrams, 150);
+assert.equal(scaledHalf.nutrients.calories, 260);
+assert.equal(scaledHalf.nutrients.protein, 21);
+assert.equal(scaledHalf.nutrients.carbs, 32.5);
+
+const scaledServing = updateFoodLogEntryPortion(sampleEntry, 'servings', 1.5);
+assert.equal(scaledServing.totalGrams, 450);
+assert.equal(scaledServing.quantity, 1.5);
+assert.equal(scaledServing.nutrients.calories, 780);
 
 console.log('All nutrition algorithm tests passed!');

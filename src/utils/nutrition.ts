@@ -5,6 +5,8 @@ import type {
   ExerciseType,
   FitnessGoal,
   FoodItem,
+  FoodLogEntry,
+  LogInputMode,
   MealType,
   NutrientKey,
   NutrientMeta,
@@ -399,4 +401,30 @@ export function shiftDateStr(dateStr: string, offsetDays: number): string {
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
+}
+
+/**
+ * 仅修改单条饮食记录的计量方式与份数/克数，按原有（或指定）每100g营养密度等比重算，不影响食物库预设。
+ */
+export function updateFoodLogEntryPortion(
+  entry: FoodLogEntry,
+  inputMode: LogInputMode,
+  quantityOrGrams: number,
+  per100gOverride?: NutrientValues
+): Pick<FoodLogEntry, 'inputMode' | 'quantity' | 'totalGrams' | 'nutrients'> {
+  const basePer100g =
+    per100gOverride ??
+    convertPerServingToPer100g(entry.nutrients, entry.totalGrams > 0 ? entry.totalGrams : 100);
+  const safeGramsPerServing = entry.gramsPerServing > 0 ? entry.gramsPerServing : 100;
+  const cleanQty = Math.max(0.1, quantityOrGrams);
+  const totalGrams =
+    inputMode === 'servings'
+      ? Math.max(0.1, Math.round(cleanQty * safeGramsPerServing * 10) / 10)
+      : Math.max(0.1, Math.round(cleanQty * 10) / 10);
+  return {
+    inputMode,
+    quantity: Math.round(cleanQty * 100) / 100,
+    totalGrams,
+    nutrients: scaleNutrients(basePer100g, totalGrams)
+  };
 }

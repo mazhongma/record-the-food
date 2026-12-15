@@ -312,6 +312,14 @@ export default function App() {
     });
   };
 
+  const handleUpdateLog = (updated: FoodLogEntry) => {
+    setLogs((prev) => {
+      const next = prev.map((item) => (item.id === updated.id ? updated : item));
+      saveLogs(next);
+      return next;
+    });
+  };
+
   const handleSaveFoodItem = (item: FoodItem) => {
     const isPresetId = PRESET_FOODS.some((p) => p.id === item.id);
     if (isPresetId) {
@@ -495,6 +503,7 @@ export default function App() {
             onInspectNutrient={handleInspectNutrient}
             allFoods={allFoods}
             onEditFoodInLibrary={handleEditFoodInLibrary}
+            onUpdateLog={handleUpdateLog}
             onDeleteLog={handleDeleteLog}
             onGoToLog={openLogTab}
             onEditMicroTargets={handleOpenMicroSettings}

@@ -23,19 +23,28 @@ import type {
   DailyTargets,
   FoodItem,
   FoodLogEntry,
+  LogInputMode,
+  MealType,
   NutrientKey,
-  NutrientMode
+  NutrientMode,
+  NutrientValues
 } from '../types/nutrition';
 import {
   EXERCISE_OPTIONS,
   MEAL_OPTIONS,
+  MINERAL_NUTRIENT_KEYS,
   NUTRIENT_METADATA,
+  SIMPLE_NUTRIENT_KEYS,
+  VITAMIN_NUTRIENT_KEYS,
+  convertPerServingToPer100g,
+  createEmptyNutrients,
   formatNutrientValue,
   getTodayDateStr,
   getVisibleNutrientKeys,
   scaleNutrients,
   shiftDateStr,
-  sumNutrients
+  sumNutrients,
+  updateFoodLogEntryPortion
 } from '../utils/nutrition';
 import type { MonthlyReminderInfo, YesterdayRecap } from '../utils/trends';
 import { NumericInput } from './NumericInput';
@@ -64,6 +73,7 @@ interface DashboardTabProps {
   onInspectNutrient: (key: NutrientKey) => void;
   allFoods: FoodItem[];
   onEditFoodInLibrary: (foodId: string) => void;
+  onUpdateLog: (updated: FoodLogEntry) => void;
   onDeleteLog: (id: string) => void;
   onGoToLog: () => void;
   onEditMicroTargets: () => void;
@@ -158,6 +168,7 @@ export function DashboardTab({
   onInspectNutrient,
   allFoods,
   onEditFoodInLibrary,
+  onUpdateLog,
   onDeleteLog,
   onGoToLog,
   onEditMicroTargets
@@ -165,9 +176,18 @@ export function DashboardTab({
   const [calendarExpanded, setCalendarExpanded] = useState(false);
   const [inspectDetail, setInspectDetail] = useState<{
     entry: FoodLogEntry;
-    food: FoodItem;
+    food: FoodItem | null;
   } | null>(null);
   const [detailBasis, setDetailBasis] = useState<'entry' | 'serving' | '100g'>('entry');
+  const [editingEntry, setEditingEntry] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftMealType, setDraftMealType] = useState<MealType>('lunch');
+  const [draftInputMode, setDraftInputMode] = useState<LogInputMode>('grams');
+  const [draftQuantity, setDraftQuantity] = useState<number>(100);
+  const [draftTotalGrams, setDraftTotalGrams] = useState<number>(100);
+  const [draftNutrients, setDraftNutrients] = useState<NutrientValues>(() => createEmptyNutrients());
+  const [draftPer100gRef, setDraftPer100gRef] = useState<NutrientValues>(() => createEmptyNutrients());
+  const [showAllDraftMicro, setShowAllDraftMicro] = useState(false);
 
   const findMatchedFood = (entry: FoodLogEntry): FoodItem | undefined => {
     if (entry.foodItemId) {
@@ -178,11 +198,59 @@ export function DashboardTab({
     return allFoods.find((f) => f.name.trim() === cleanName);
   };
 
+  const openEntryDetail = (entry: FoodLogEntry, food: FoodItem | null) => {
+    const per100gRef =
+      entry.totalGrams > 0
+        ? convertPerServingToPer100g(entry.nutrients, entry.totalGrams)
+        : (food?.per100g ?? createEmptyNutrients());
+    setDetailBasis('entry');
+    setEditingEntry(false);
+    setShowAllDraftMicro(false);
+    setInspectDetail({ entry, food });
+    setDraftName(entry.foodName);
+    setDraftMealType(entry.mealType);
+    setDraftInputMode(entry.inputMode);
+    setDraftQuantity(entry.inputMode === 'servings' ? entry.quantity : entry.totalGrams);
+    setDraftTotalGrams(entry.totalGrams);
+    setDraftNutrients({ ...entry.nutrients });
+    setDraftPer100gRef(per100gRef);
+  };
+
+  const handleChangeDraftPortion = (nextMode: LogInputMode, nextVal: number) => {
+    if (!inspectDetail) return;
+    const res = updateFoodLogEntryPortion(inspectDetail.entry, nextMode, nextVal, draftPer100gRef);
+    setDraftInputMode(res.inputMode);
+    setDraftQuantity(res.quantity);
+    setDraftTotalGrams(res.totalGrams);
+    setDraftNutrients(res.nutrients);
+  };
+
+  const handleSaveEditedEntry = () => {
+    if (!inspectDetail) return;
+    const cleanName = draftName.trim() || inspectDetail.entry.foodName;
+    const updatedEntry: FoodLogEntry = {
+      ...inspectDetail.entry,
+      foodName: cleanName,
+      mealType: draftMealType,
+      inputMode: draftInputMode,
+      quantity: draftQuantity,
+      totalGrams: draftTotalGrams,
+      nutrients: draftNutrients
+    };
+    onUpdateLog(updatedEntry);
+    setInspectDetail({ entry: updatedEntry, food: inspectDetail.food });
+    setEditingEntry(false);
+    setDetailBasis('entry');
+  };
+
   const detailNutrients = useMemo(() => {
     if (!inspectDetail) return null;
     if (detailBasis === 'entry') return inspectDetail.entry.nutrients;
-    if (detailBasis === '100g') return inspectDetail.food.per100g;
-    return scaleNutrients(inspectDetail.food.per100g, inspectDetail.food.gramsPerServing);
+    const base100g =
+      inspectDetail.food?.per100g ??
+      convertPerServingToPer100g(inspectDetail.entry.nutrients, inspectDetail.entry.totalGrams);
+    if (detailBasis === '100g') return base100g;
+    return scaleNutrients(base100g, inspectDetail.entry.gramsPerServing || inspectDetail.entry.totalGrams);
   }, [inspectDetail, detailBasis]);
 
   const detailVisibleKeys = useMemo(
@@ -725,12 +793,8 @@ export function DashboardTab({
                     return (
                       <div
                         key={entry.id}
-                        className={`log-item ${matchedFood ? 'log-item-clickable' : ''}`}
-                        onClick={() => {
-                          if (!matchedFood) return;
-                          setDetailBasis('entry');
-                          setInspectDetail({ entry, food: matchedFood });
-                        }}
+                        className="log-item log-item-clickable"
+                        onClick={() => openEntryDetail(entry, matchedFood ?? null)}
                       >
                         {entry.imageThumb ? (
                           <img src={entry.imageThumb} alt={entry.foodName} className="log-thumb" />
@@ -778,14 +842,17 @@ export function DashboardTab({
         )}
       </section>
 
-      {/* 食物详情卡片（点击今日饮食明细中存在于食物库的食物时展示） */}
+      {/* 食物记录详情 / 就地编辑弹窗（点击今日饮食明细任意条目展示） */}
       {inspectDetail && detailNutrients && (
         <div
           className="detail-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={`${inspectDetail.food.name}营养详情`}
-          onClick={() => setInspectDetail(null)}
+          aria-label={`${inspectDetail.entry.foodName}详情`}
+          onClick={() => {
+            setInspectDetail(null);
+            setEditingEntry(false);
+          }}
         >
           <section
             className="card detail-modal-card"
@@ -794,16 +861,18 @@ export function DashboardTab({
             <div className="card-header" style={{ marginBottom: 4 }}>
               <div style={{ minWidth: 0 }}>
                 <h3 className="card-title">
-                  {inspectDetail.food.name}
-                  {inspectDetail.food.isCustom ? (
+                  {editingEntry ? `编辑记录：${inspectDetail.entry.foodName}` : inspectDetail.entry.foodName}
+                  {inspectDetail.entry.source === 'ai' ? (
+                    <span className="tag tag-ai">AI</span>
+                  ) : inspectDetail.food?.isCustom ? (
                     <span className="tag tag-custom">自定义</span>
-                  ) : (
+                  ) : inspectDetail.food ? (
                     <span className="tag">内置</span>
-                  )}
+                  ) : null}
                 </h3>
                 <div className="muted-text" style={{ marginTop: 2 }}>
-                  {inspectDetail.food.category} · 1{inspectDetail.food.servingLabel}=
-                  {inspectDetail.food.gramsPerServing}g · 当前为
+                  {inspectDetail.food ? `${inspectDetail.food.category} · ` : '本次独立记录 · '}
+                  1{inspectDetail.entry.servingLabel}={inspectDetail.entry.gramsPerServing}g ·{' '}
                   {nutrientMode === 'full' ? '完整营养' : '精简健身'}模式
                 </div>
               </div>
@@ -811,75 +880,274 @@ export function DashboardTab({
                 type="button"
                 className="icon-btn"
                 aria-label="关闭详情"
-                onClick={() => setInspectDetail(null)}
+                onClick={() => {
+                  setInspectDetail(null);
+                  setEditingEntry(false);
+                }}
               >
                 <X size={16} />
               </button>
             </div>
 
-            <div className="seg-tabs seg-tabs-3">
-              <button
-                type="button"
-                className={`seg-btn ${detailBasis === 'entry' ? 'active' : ''}`}
-                onClick={() => setDetailBasis('entry')}
-              >
-                本次 ({inspectDetail.entry.totalGrams}g)
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${detailBasis === 'serving' ? 'active' : ''}`}
-                onClick={() => setDetailBasis('serving')}
-              >
-                每1{inspectDetail.food.servingLabel} ({inspectDetail.food.gramsPerServing}g)
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${detailBasis === '100g' ? 'active' : ''}`}
-                onClick={() => setDetailBasis('100g')}
-              >
-                每 100g
-              </button>
-            </div>
+            {editingEntry ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div className="alert alert-info" style={{ padding: '8px 10px', fontSize: 12 }}>
+                  只修改<strong>这一条记录</strong>，不会改动食物库中的预设。
+                </div>
 
-            <div className="detail-nutrient-grid">
-              {detailVisibleKeys.map((key) => {
-                const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
-                return (
-                  <div key={key} className="detail-nutrient-cell">
-                    <span className="muted-text">{meta.label.replace('（建议上限）', '')}</span>
-                    <strong>
-                      {formatNutrientValue(key, detailNutrients[key])} {meta.unit}
-                    </strong>
+                <div className="field">
+                  <label className="field-label">食物名称</label>
+                  <input
+                    className="input"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    placeholder="输入食物名称"
+                  />
+                </div>
+
+                <div className="field">
+                  <label className="field-label">所属餐别</label>
+                  <div className="chip-scroll">
+                    {MEAL_OPTIONS.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        className={`chip ${draftMealType === m.value ? 'active' : ''}`}
+                        onClick={() => setDraftMealType(m.value)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
+                </div>
 
-            {inspectDetail.food.note && (
-              <div className="muted-text">备注：{inspectDetail.food.note}</div>
+                <div className="seg-tabs">
+                  <button
+                    type="button"
+                    className={`seg-btn ${draftInputMode === 'servings' ? 'active' : ''}`}
+                    onClick={() => {
+                      const perSrv = inspectDetail.entry.gramsPerServing > 0
+                        ? inspectDetail.entry.gramsPerServing
+                        : 100;
+                      const nextServings = Math.max(
+                        0.1,
+                        Math.round((draftTotalGrams / perSrv) * 100) / 100
+                      );
+                      handleChangeDraftPortion('servings', nextServings);
+                    }}
+                  >
+                    按数量（{inspectDetail.entry.servingLabel}）
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${draftInputMode === 'grams' ? 'active' : ''}`}
+                    onClick={() => handleChangeDraftPortion('grams', draftTotalGrams)}
+                  >
+                    按克数（g）
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="row-between">
+                    <span className="field-label">
+                      {draftInputMode === 'servings'
+                        ? `数量（${inspectDetail.entry.servingLabel}），折合 ${draftTotalGrams}g`
+                        : '总重量（g）'}
+                    </span>
+                    <span className="muted-text">改分量会按原密度重算营养</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {draftInputMode === 'servings' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          handleChangeDraftPortion('servings', Math.max(0.5, Number((draftQuantity - 0.5).toFixed(2))))
+                        }
+                      >
+                        -0.5
+                      </button>
+                    )}
+                    <NumericInput
+                      min={0.1}
+                      emptyFallback={draftInputMode === 'servings' ? 1 : 100}
+                      ariaLabel="编辑记录分量"
+                      style={{ textAlign: 'center', fontWeight: 700 }}
+                      value={draftQuantity}
+                      onValueChange={(v) => {
+                        if (typeof v === 'number' && v > 0) {
+                          handleChangeDraftPortion(draftInputMode, v);
+                        }
+                      }}
+                    />
+                    <span style={{ fontWeight: 700, minWidth: 24 }}>
+                      {draftInputMode === 'servings' ? inspectDetail.entry.servingLabel : 'g'}
+                    </span>
+                    {draftInputMode === 'servings' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          handleChangeDraftPortion('servings', Number((draftQuantity + 0.5).toFixed(2)))
+                        }
+                      >
+                        +0.5
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="divider" />
+
+                <div className="row-between">
+                  <span className="field-label">本次实际营养素（可直接微调）</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 6px', fontSize: 11.5 }}
+                    onClick={() => setShowAllDraftMicro((v) => !v)}
+                  >
+                    {showAllDraftMicro ? '收起微元素' : '展开 12 项微元素'}
+                  </button>
+                </div>
+
+                <div className="row-2">
+                  {(showAllDraftMicro
+                    ? [
+                        ...SIMPLE_NUTRIENT_KEYS,
+                        ...MINERAL_NUTRIENT_KEYS,
+                        ...VITAMIN_NUTRIENT_KEYS
+                      ]
+                    : SIMPLE_NUTRIENT_KEYS
+                  ).map((key) => {
+                    const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
+                    return (
+                      <div className="field" key={key}>
+                        <label className="field-label">
+                          {meta.label.replace('（建议上限）', '')} ({meta.unit})
+                        </label>
+                        <NumericInput
+                          min={0}
+                          emptyFallback={0}
+                          ariaLabel={`编辑${meta.label}`}
+                          value={draftNutrients[key]}
+                          onValueChange={(v) => {
+                            const nextVal = Math.max(0, v ?? 0);
+                            const nextNutrients = { ...draftNutrients, [key]: nextVal };
+                            setDraftNutrients(nextNutrients);
+                            if (draftTotalGrams > 0) {
+                              setDraftPer100gRef(
+                                convertPerServingToPer100g(nextNutrients, draftTotalGrams)
+                              );
+                            }
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="row-2" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleSaveEditedEntry}
+                  >
+                    保存这条记录
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setEditingEntry(false)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="seg-tabs seg-tabs-3">
+                  <button
+                    type="button"
+                    className={`seg-btn ${detailBasis === 'entry' ? 'active' : ''}`}
+                    onClick={() => setDetailBasis('entry')}
+                  >
+                    本次 ({inspectDetail.entry.totalGrams}g)
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${detailBasis === 'serving' ? 'active' : ''}`}
+                    onClick={() => setDetailBasis('serving')}
+                  >
+                    每1{inspectDetail.entry.servingLabel} ({inspectDetail.entry.gramsPerServing}g)
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${detailBasis === '100g' ? 'active' : ''}`}
+                    onClick={() => setDetailBasis('100g')}
+                  >
+                    每 100g
+                  </button>
+                </div>
+
+                <div className="detail-nutrient-grid">
+                  {detailVisibleKeys.map((key) => {
+                    const meta = NUTRIENT_METADATA.find((item) => item.key === key)!;
+                    return (
+                      <div key={key} className="detail-nutrient-cell">
+                        <span className="muted-text">{meta.label.replace('（建议上限）', '')}</span>
+                        <strong>
+                          {formatNutrientValue(key, detailNutrients[key])} {meta.unit}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {inspectDetail.food?.note && (
+                  <div className="muted-text">预设备注：{inspectDetail.food.note}</div>
+                )}
+                {inspectDetail.entry.aiNotes && (
+                  <div className="muted-text">估重说明：{inspectDetail.entry.aiNotes}</div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    onClick={() => {
+                      openEntryDetail(inspectDetail.entry, inspectDetail.food);
+                      setEditingEntry(true);
+                    }}
+                  >
+                    <Edit3 size={15} />
+                    编辑这条记录（仅改这次）
+                  </button>
+                  <div className={inspectDetail.food ? 'row-2' : undefined}>
+                    {inspectDetail.food && (
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => {
+                          const targetId = inspectDetail.food!.id;
+                          setInspectDetail(null);
+                          onEditFoodInLibrary(targetId);
+                        }}
+                      >
+                        去食物库改预设
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-block"
+                      onClick={() => setInspectDetail(null)}
+                    >
+                      关闭
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
-
-            <div className="row-2" style={{ marginTop: 4 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const targetId = inspectDetail.food.id;
-                  setInspectDetail(null);
-                  onEditFoodInLibrary(targetId);
-                }}
-              >
-                <Edit3 size={15} />
-                编辑该食物
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setInspectDetail(null)}
-              >
-                关闭
-              </button>
-            </div>
           </section>
         </div>
       )}
