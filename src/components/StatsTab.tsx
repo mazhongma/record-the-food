@@ -97,7 +97,7 @@ export function StatsTab({
 }: StatsTabProps) {
   const [daysCount, setDaysCount] = useState<1 | 7 | 30>(presetDaysCount ?? 7);
   const [nutrientKey, setNutrientKey] = useState<NutrientKey>(presetNutrientKey ?? 'protein');
-  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(false);
+  const [excludeCheatDays, setExcludeCheatDays] = useState<boolean>(true);
   const [activeSliceId, setActiveSliceId] = useState<string | null>(null);
 
   useEffect(() => {

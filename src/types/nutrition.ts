@@ -22,11 +22,19 @@ export type ExerciseType =
   | 'swimming'
   | 'yoga';
 
-export interface DailyExercise {
-  exercised: boolean;
+export interface ExerciseEntry {
+  id: string;
   exerciseType: ExerciseType;
   durationMinutes: number;
-  customCalories?: number; // 用户指定的运动消耗热量（kcal），留空则按运动类型与时长自动估算
+  customCalories?: number; // 该项运动指定的消耗热量（kcal），留空自动按类型与时长估算
+}
+
+export interface DailyExercise {
+  exercised: boolean;
+  exerciseType: ExerciseType; // 兼容旧版单条结构（主运动类型）
+  durationMinutes: number; // 兼容旧版或汇总总时长
+  customCalories?: number; // 兼容旧版单条指定热量
+  items?: ExerciseEntry[]; // 同一天多项运动明细列表
 }
 
 export type NutrientKey =
@@ -148,6 +156,26 @@ export interface FoodLogEntry {
   aiNotes?: string;
   imageThumb?: string;
   createdAt: number;
+}
+
+export interface MealComboItem {
+  id: string;
+  foodItemId?: string;
+  foodName: string;
+  inputMode: LogInputMode;
+  quantity: number;
+  gramsPerServing: number;
+  servingLabel: string;
+  totalGrams: number;
+  per100g: NutrientValues;
+}
+
+export interface MealCombo {
+  id: string;
+  name: string;
+  items: MealComboItem[];
+  createdAt: number;
+  lastUsedAt?: number;
 }
 
 export type AIProviderPreset =

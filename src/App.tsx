@@ -36,6 +36,7 @@ import {
   loadFoodLastUsed,
   loadHiddenPresets,
   loadLogs,
+  loadMealCombos,
   loadPresetOverrides,
   loadProfile,
   saveAISettings,
@@ -47,6 +48,7 @@ import {
   saveFoodLastUsed,
   saveHiddenPresets,
   saveLogs,
+  saveMealCombos,
   savePresetOverrides,
   saveProfile
 } from './services/storage';
@@ -56,12 +58,12 @@ import type {
   FoodCategory,
   FoodItem,
   FoodLogEntry,
+  MealCombo,
   NutrientKey,
   NutrientMode,
   UserProfile
 } from './types/nutrition';
 import {
-  calculateAutoExerciseBurn,
   calculateDailyTargets,
   getTodayDateStr,
   sortFoodsByLastUsed,
@@ -112,6 +114,10 @@ export default function App() {
     foodId: '',
     seq: 0
   });
+  const [librarySubTabNav, setLibrarySubTabNav] = useState<{
+    subTab: 'foods' | 'combos';
+    seq: number;
+  }>({ subTab: 'foods', seq: 0 });
   const [microSettingsSeq, setMicroSettingsSeq] = useState(0);
   const [logAiStatus, setLogAiStatus] = useState<LogAIActivityState>({
     loading: false,
@@ -124,6 +130,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(loadCustomFoods);
+  const [mealCombos, setMealCombos] = useState<MealCombo[]>(loadMealCombos);
   const [foodCategories, setFoodCategories] = useState<FoodCategory[]>(loadFoodCategories);
   const [presetOverrides, setPresetOverrides] =
     useState<Record<string, FoodItem>>(loadPresetOverrides);
@@ -167,10 +174,6 @@ export default function App() {
   const targets = useMemo(
     () => calculateDailyTargets(profile, todayExercise),
     [profile, todayExercise]
-  );
-  const autoExerciseBurn = useMemo(
-    () => calculateAutoExerciseBurn(profile.weightKg, todayExercise),
-    [profile.weightKg, todayExercise]
   );
 
   const selectedDayTotalCalories = useMemo(() => {
@@ -219,6 +222,15 @@ export default function App() {
   const handleEditFoodInLibrary = (foodId: string) => {
     setLibraryEditNav((prev) => ({
       foodId,
+      seq: prev.seq + 1
+    }));
+    setActiveTab('library');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenComboLibrary = () => {
+    setLibrarySubTabNav((prev) => ({
+      subTab: 'combos',
       seq: prev.seq + 1
     }));
     setActiveTab('library');
@@ -364,6 +376,32 @@ export default function App() {
     saveHiddenPresets([]);
   };
 
+  const handleSaveMealCombo = (combo: MealCombo) => {
+    setMealCombos((prev) => {
+      const exists = prev.some((c) => c.id === combo.id);
+      const next = exists ? prev.map((c) => (c.id === combo.id ? combo : c)) : [combo, ...prev];
+      saveMealCombos(next);
+      return next;
+    });
+  };
+
+  const handleDeleteMealCombo = (comboId: string) => {
+    setMealCombos((prev) => {
+      const next = prev.filter((c) => c.id !== comboId);
+      saveMealCombos(next);
+      return next;
+    });
+  };
+
+  const handleMarkComboUsed = (comboId: string) => {
+    setMealCombos((prev) => {
+      const now = Date.now();
+      const next = prev.map((c) => (c.id === comboId ? { ...c, lastUsedAt: now } : c));
+      saveMealCombos(next);
+      return next;
+    });
+  };
+
   const handleDismissReminder = () => {
     setDismissedReminderDate(todayDate);
     try {
@@ -385,6 +423,7 @@ export default function App() {
   const handleDataImported = () => {
     setProfile(loadProfile());
     setCustomFoods(loadCustomFoods());
+    setMealCombos(loadMealCombos());
     setFoodCategories(loadFoodCategories());
     setPresetOverrides(loadPresetOverrides());
     setHiddenPresets(loadHiddenPresets());
@@ -482,8 +521,8 @@ export default function App() {
           <DashboardTab
             selectedDate={selectedDate}
             onChangeDate={setSelectedDate}
+            weightKg={profile.weightKg}
             exercise={todayExercise}
-            autoExerciseBurn={autoExerciseBurn}
             onUpdateExercise={handleUpdateExercise}
             cheatDays={cheatDays}
             cheatCountdown={cheatCountdown}
@@ -515,12 +554,15 @@ export default function App() {
             key={logSessionKey}
             selectedDate={selectedDate}
             allFoods={allFoods}
+            mealCombos={mealCombos}
             categories={foodCategories}
             foodLastUsed={foodLastUsed}
             nutrientMode={profile.nutrientMode}
             aiSettings={aiSettings}
             onAddLogs={handleAddLogs}
             onSaveFoodItem={handleSaveFoodItem}
+            onMarkComboUsed={handleMarkComboUsed}
+            onGoToComboLibrary={handleOpenComboLibrary}
             onAIStatusChange={handleLogAIStatusChange}
             onGoToSettings={() => setActiveTab('settings')}
             onGoToDashboard={() => setActiveTab('dashboard')}
@@ -572,14 +614,19 @@ export default function App() {
         {activeTab === 'library' && (
           <FoodLibraryTab
             allFoods={allFoods}
+            mealCombos={mealCombos}
             categories={foodCategories}
             foodLastUsed={foodLastUsed}
             hiddenPresetCount={hiddenPresets.length}
             autoEditFoodId={libraryEditNav.foodId}
             autoEditSeq={libraryEditNav.seq}
+            initialSubTab={librarySubTabNav.subTab}
+            initialSubTabSeq={librarySubTabNav.seq}
             onSaveFoodItem={handleSaveFoodItem}
             onDeleteFood={handleDeleteFood}
             onRestoreHiddenPresets={handleRestoreHiddenPresets}
+            onSaveMealCombo={handleSaveMealCombo}
+            onDeleteMealCombo={handleDeleteMealCombo}
           />
         )}
 

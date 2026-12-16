@@ -5,6 +5,7 @@ import {
   type FoodCategory,
   type FoodItem,
   type FoodLogEntry,
+  type MealCombo,
   type UserProfile
 } from '../types/nutrition';
 import type { ConsultMessage } from './aiConsult';
@@ -12,6 +13,7 @@ import type { ConsultMessage } from './aiConsult';
 const KEYS = {
   profile: 'fitbite_v1_profile',
   customFoods: 'fitbite_v1_custom_foods',
+  mealCombos: 'fitbite_v1_meal_combos',
   foodCategories: 'fitbite_v1_food_categories',
   presetOverrides: 'fitbite_v1_preset_overrides',
   hiddenPresets: 'fitbite_v1_hidden_presets',
@@ -79,6 +81,15 @@ export function loadCustomFoods(): FoodItem[] {
 
 export function saveCustomFoods(foods: FoodItem[]): boolean {
   return writeJson(KEYS.customFoods, foods);
+}
+
+export function loadMealCombos(): MealCombo[] {
+  const saved = readJson<MealCombo[]>(KEYS.mealCombos, []);
+  return Array.isArray(saved) ? saved : [];
+}
+
+export function saveMealCombos(combos: MealCombo[]): boolean {
+  return writeJson(KEYS.mealCombos, combos);
 }
 
 export function loadFoodCategories(): FoodCategory[] {
@@ -200,6 +211,7 @@ export interface BackupPayload {
   exportedAt: string;
   profile: UserProfile;
   customFoods: FoodItem[];
+  mealCombos?: MealCombo[];
   foodCategories?: FoodCategory[];
   presetOverrides?: Record<string, FoodItem>;
   hiddenPresets?: string[];
@@ -215,6 +227,7 @@ export function exportAllData(): string {
     exportedAt: new Date().toISOString(),
     profile: loadProfile(),
     customFoods: loadCustomFoods(),
+    mealCombos: loadMealCombos(),
     foodCategories: loadFoodCategories(),
     presetOverrides: loadPresetOverrides(),
     hiddenPresets: loadHiddenPresets(),
@@ -240,6 +253,9 @@ export function importAllData(jsonStr: string): BackupPayload {
   saveProfile({ ...DEFAULT_PROFILE, ...parsed.profile });
   saveCustomFoods(parsed.customFoods);
   saveLogs(parsed.logs);
+  if (Array.isArray(parsed.mealCombos)) {
+    saveMealCombos(parsed.mealCombos);
+  }
   if (Array.isArray(parsed.foodCategories) && parsed.foodCategories.length > 0) {
     saveFoodCategories(parsed.foodCategories);
   }

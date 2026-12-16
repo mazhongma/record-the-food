@@ -7,11 +7,11 @@ import type {
   UserProfile
 } from '../types/nutrition';
 import {
-  EXERCISE_OPTIONS,
   NUTRIENT_METADATA,
   calculateDailyTargets,
   shiftDateStr,
-  sumNutrients
+  sumNutrients,
+  summarizeDailyExercise
 } from './nutrition.ts';
 
 export type TrendChartMetric =
@@ -146,9 +146,8 @@ export function buildDailySeries(
     const total = sumNutrients(dayLogs.map((l) => l.nutrients));
     const exercise = dailyExercises[date];
     const targets = calculateDailyTargets(profile, exercise);
-    const exerciseLabel = exercise?.exercised
-      ? EXERCISE_OPTIONS.find((item) => item.value === exercise.exerciseType)?.label ?? '运动'
-      : undefined;
+    const exSummary = summarizeDailyExercise(profile.weightKg, exercise);
+    const exerciseLabel = exSummary.exercised ? exSummary.summaryLabel : undefined;
 
     points.push({
       date,
@@ -164,7 +163,7 @@ export function buildDailySeries(
       baseBurn: targets.baseBurn,
       targetCalories: targets.nutrients.calories,
       exerciseBurn: targets.exerciseBurn,
-      exerciseMinutes: exercise?.exercised ? exercise.durationMinutes : 0,
+      exerciseMinutes: exSummary.totalMinutes,
       exerciseLabel,
       entryCount: dayLogs.length,
       nutrients: total,
@@ -233,7 +232,8 @@ export function buildYesterdayRecap(
   const caloriePct = targetCalories > 0 ? Math.round((calories / targetCalories) * 100) : 0;
   const protein = yTotal.protein;
   const targetProtein = yTargets.nutrients.protein;
-  const exerciseMinutes = yExercise?.exercised ? yExercise.durationMinutes : 0;
+  const yExSummary = summarizeDailyExercise(profile.weightKg, yExercise);
+  const exerciseMinutes = yExSummary.totalMinutes;
   const exerciseBurn = yTargets.exerciseBurn;
 
   if (yLogs.length === 0 && exerciseMinutes === 0) {

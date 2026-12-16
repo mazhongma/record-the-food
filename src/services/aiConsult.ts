@@ -10,7 +10,8 @@ import {
   NUTRIENT_METADATA,
   calculateDailyTargets,
   getVisibleNutrientKeys,
-  sumNutrients
+  sumNutrients,
+  summarizeDailyExercise
 } from '../utils/nutrition.ts';
 import { buildDailySeries } from '../utils/trends.ts';
 
@@ -97,6 +98,7 @@ export function buildConsultContext(params: {
   }
 
   const series7 = buildDailySeries(selectedDate, 7, logs, dailyExercises, profile, cheatDays);
+  const todayExSummary = summarizeDailyExercise(profile.weightKg, todayExercise);
 
   return {
     selectedDate,
@@ -122,9 +124,9 @@ export function buildConsultContext(params: {
       sodiumLimit: targets.nutrients.sodium
     },
     todayExercise: {
-      exercised: Boolean(todayExercise?.exercised),
-      exerciseType: todayExercise?.exercised ? todayExercise.exerciseType : undefined,
-      durationMinutes: todayExercise?.exercised ? todayExercise.durationMinutes : 0
+      exercised: todayExSummary.exercised,
+      exerciseType: todayExSummary.exercised ? todayExSummary.summaryLabel : undefined,
+      durationMinutes: todayExSummary.totalMinutes
     },
     isTodayCheatDay: Boolean(cheatDays[selectedDate]),
     todayIntake: {

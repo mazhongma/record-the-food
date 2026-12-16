@@ -2,11 +2,13 @@ import type {
   ActivityLevel,
   DailyExercise,
   DailyTargets,
+  ExerciseEntry,
   ExerciseType,
   FitnessGoal,
   FoodItem,
   FoodLogEntry,
   LogInputMode,
+  MealCombo,
   MealType,
   NutrientKey,
   NutrientMeta,
@@ -212,33 +214,96 @@ export function normalizeNutrientsWithAtwater(input: Partial<NutrientValues>): N
 }
 
 /**
- * 按运动类型 MET 与时长自动估算本次运动的净热量消耗（不含指定热量）
+ * 将当日运动统一规范化为运动条目数组，自动兼容旧版单条结构
  */
-export function calculateAutoExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
-  if (!exercise || !exercise.exercised || exercise.durationMinutes <= 0) {
+export function normalizeExerciseEntries(exercise?: DailyExercise): ExerciseEntry[] {
+  if (!exercise || !exercise.exercised) {
+    return [];
+  }
+  if (Array.isArray(exercise.items) && exercise.items.length > 0) {
+    return exercise.items;
+  }
+  return [
+    {
+      id: 'legacy-0',
+      exerciseType: exercise.exerciseType || 'strength',
+      durationMinutes: exercise.durationMinutes > 0 ? exercise.durationMinutes : 0,
+      customCalories: exercise.customCalories
+    }
+  ];
+}
+
+export function calculateEntryAutoBurn(weightKg: number, entry: ExerciseEntry): number {
+  if (!entry || entry.durationMinutes <= 0) {
     return 0;
   }
   const safeWeight = Math.max(30, Math.min(250, weightKg || 65));
-  const met = EXERCISE_OPTIONS.find((item) => item.value === exercise.exerciseType)?.met ?? 5.0;
+  const met = EXERCISE_OPTIONS.find((item) => item.value === entry.exerciseType)?.met ?? 5.0;
   const netMet = Math.max(0.5, met - 1);
-  return Math.round(((netMet * 3.5 * safeWeight) / 200) * exercise.durationMinutes);
+  return Math.round(((netMet * 3.5 * safeWeight) / 200) * entry.durationMinutes);
+}
+
+export function calculateEntryBurn(weightKg: number, entry: ExerciseEntry): number {
+  if (!entry) return 0;
+  if (
+    typeof entry.customCalories === 'number' &&
+    Number.isFinite(entry.customCalories) &&
+    entry.customCalories >= 0
+  ) {
+    return Math.round(entry.customCalories);
+  }
+  return calculateEntryAutoBurn(weightKg, entry);
 }
 
 /**
- * 计算今日专门运动净热量消耗：若用户手动指定了热量则直接使用，否则按类型和时长自动计算
+ * 按运动类型 MET 与时长自动估算今日所有运动条目的净热量消耗总和（不含指定热量）
+ */
+export function calculateAutoExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
+  const entries = normalizeExerciseEntries(exercise);
+  return entries.reduce((sum, entry) => sum + calculateEntryAutoBurn(weightKg, entry), 0);
+}
+
+/**
+ * 计算今日专门运动净热量消耗总和：逐项判断手动指定热量或自动 MET 计算并累加
  */
 export function calculateExerciseBurn(weightKg: number, exercise?: DailyExercise): number {
-  if (!exercise || !exercise.exercised) {
-    return 0;
+  const entries = normalizeExerciseEntries(exercise);
+  return entries.reduce((sum, entry) => sum + calculateEntryBurn(weightKg, entry), 0);
+}
+
+export function summarizeDailyExercise(
+  weightKg: number,
+  exercise?: DailyExercise
+): {
+  exercised: boolean;
+  entries: ExerciseEntry[];
+  totalMinutes: number;
+  totalBurn: number;
+  summaryLabel: string;
+} {
+  const entries = normalizeExerciseEntries(exercise);
+  if (entries.length === 0) {
+    return {
+      exercised: false,
+      entries: [],
+      totalMinutes: 0,
+      totalBurn: 0,
+      summaryLabel: ''
+    };
   }
-  if (
-    typeof exercise.customCalories === 'number' &&
-    Number.isFinite(exercise.customCalories) &&
-    exercise.customCalories >= 0
-  ) {
-    return Math.round(exercise.customCalories);
-  }
-  return calculateAutoExerciseBurn(weightKg, exercise);
+  const totalMinutes = entries.reduce((acc, item) => acc + Math.max(0, item.durationMinutes || 0), 0);
+  const totalBurn = entries.reduce((acc, item) => acc + calculateEntryBurn(weightKg, item), 0);
+  const labels = entries.map(
+    (item) => EXERCISE_OPTIONS.find((o) => o.value === item.exerciseType)?.label ?? '运动'
+  );
+  const uniqueLabels = Array.from(new Set(labels));
+  return {
+    exercised: true,
+    entries,
+    totalMinutes,
+    totalBurn,
+    summaryLabel: uniqueLabels.join(' + ')
+  };
 }
 
 /**
@@ -427,4 +492,47 @@ export function updateFoodLogEntryPortion(
     totalGrams,
     nutrients: scaleNutrients(basePer100g, totalGrams)
   };
+}
+
+/**
+ * 将常用套餐展开为当餐饮食记录列表，支持记入前对单项做勾选过滤或临时克数微调。
+ */
+export function buildLogsFromMealCombo(
+  combo: MealCombo,
+  date: string,
+  mealType: MealType,
+  overrides?: Record<string, { checked: boolean; totalGrams: number }>,
+  nowTs = Date.now()
+): FoodLogEntry[] {
+  const entries: FoodLogEntry[] = [];
+  combo.items.forEach((item, idx) => {
+    const ov = overrides?.[item.id];
+    if (ov && !ov.checked) return;
+    const finalGrams = Math.max(
+      0,
+      Math.round((ov ? ov.totalGrams : item.totalGrams) * 10) / 10
+    );
+    if (finalGrams <= 0) return;
+
+    const isUnchanged = !ov || Math.abs(finalGrams - item.totalGrams) < 0.05;
+    const inputMode: LogInputMode = isUnchanged ? item.inputMode : 'grams';
+    const quantity = isUnchanged ? item.quantity : finalGrams;
+
+    entries.push({
+      id: `log-combo-${nowTs}-${idx}`,
+      date,
+      mealType,
+      foodName: item.foodName,
+      source: item.foodItemId?.startsWith('custom-') ? 'custom' : 'preset',
+      foodItemId: item.foodItemId,
+      inputMode,
+      quantity,
+      gramsPerServing: item.gramsPerServing,
+      servingLabel: item.servingLabel,
+      totalGrams: finalGrams,
+      nutrients: scaleNutrients(item.per100g, finalGrams),
+      createdAt: nowTs + idx
+    });
+  });
+  return entries;
 }

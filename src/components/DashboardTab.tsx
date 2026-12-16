@@ -21,6 +21,7 @@ import type { CalorieStatusLevel, CheatDayCountdown } from '../data/statusMessag
 import type {
   DailyExercise,
   DailyTargets,
+  ExerciseEntry,
   FoodItem,
   FoodLogEntry,
   LogInputMode,
@@ -36,14 +37,18 @@ import {
   NUTRIENT_METADATA,
   SIMPLE_NUTRIENT_KEYS,
   VITAMIN_NUTRIENT_KEYS,
+  calculateEntryAutoBurn,
+  calculateEntryBurn,
   convertPerServingToPer100g,
   createEmptyNutrients,
   formatNutrientValue,
   getTodayDateStr,
   getVisibleNutrientKeys,
+  normalizeExerciseEntries,
   scaleNutrients,
   shiftDateStr,
   sumNutrients,
+  summarizeDailyExercise,
   updateFoodLogEntryPortion
 } from '../utils/nutrition';
 import type { MonthlyReminderInfo, YesterdayRecap } from '../utils/trends';
@@ -52,8 +57,8 @@ import { NumericInput } from './NumericInput';
 interface DashboardTabProps {
   selectedDate: string;
   onChangeDate: (date: string) => void;
+  weightKg: number;
   exercise: DailyExercise;
-  autoExerciseBurn: number;
   onUpdateExercise: (next: DailyExercise) => void;
   cheatDays: Record<string, boolean>;
   cheatCountdown: CheatDayCountdown;
@@ -147,8 +152,8 @@ function CalorieRing({ value, max }: { value: number; max: number }) {
 export function DashboardTab({
   selectedDate,
   onChangeDate,
+  weightKg,
   exercise,
-  autoExerciseBurn,
   onUpdateExercise,
   cheatDays,
   cheatCountdown,
@@ -273,8 +278,31 @@ export function DashboardTab({
   const pct = target > 0 ? Math.round((total.calories / target) * 100) : 0;
   const dailyActivity = Math.max(0, targets.baseBurn - targets.bmr);
 
-  const exerciseLabel =
-    EXERCISE_OPTIONS.find((o) => o.value === exercise.exerciseType)?.label ?? '运动';
+  const exerciseEntries = useMemo(() => normalizeExerciseEntries(exercise), [exercise]);
+  const exSummary = useMemo(
+    () => summarizeDailyExercise(weightKg, exercise),
+    [weightKg, exercise]
+  );
+
+  const commitExerciseEntries = (nextEntries: ExerciseEntry[]) => {
+    if (nextEntries.length === 0) {
+      onUpdateExercise({
+        ...exercise,
+        exercised: false,
+        items: []
+      });
+      return;
+    }
+    const first = nextEntries[0];
+    const totalMins = nextEntries.reduce((sum, e) => sum + Math.max(0, e.durationMinutes || 0), 0);
+    onUpdateExercise({
+      exercised: true,
+      exerciseType: first.exerciseType,
+      durationMinutes: totalMins,
+      customCalories: nextEntries.length === 1 ? first.customCalories : undefined,
+      items: nextEntries
+    });
+  };
 
   const mineralMeta = NUTRIENT_METADATA.filter((item) => item.group === 'mineral');
   const vitaminMeta = NUTRIENT_METADATA.filter((item) => item.group === 'vitamin');
@@ -565,7 +593,7 @@ export function DashboardTab({
         </section>
       )}
 
-      {/* 今日运动 */}
+      {/* 今日运动（支持同一天添加多条运动，消耗自动累加） */}
       <section className="card">
         <div className="row-between">
           <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
@@ -575,13 +603,13 @@ export function DashboardTab({
             <div style={{ minWidth: 0 }}>
               <div className="card-title">今日运动</div>
               <div className="muted-text">
-                {exercise.exercised
-                  ? `${exerciseLabel} · ${exercise.durationMinutes} 分钟 · 消耗 ${targets.exerciseBurn} kcal${
-                      exercise.customCalories !== undefined && exercise.customCalories >= 0
-                        ? '（已指定）'
-                        : ''
-                    }`
-                  : '开启后计入今日总消耗'}
+                {exSummary.exercised
+                  ? `${
+                      exSummary.entries.length > 1
+                        ? `共 ${exSummary.entries.length} 项（${exSummary.summaryLabel}）`
+                        : exSummary.summaryLabel
+                    } · ${exSummary.totalMinutes} 分钟 · 消耗 ${targets.exerciseBurn} kcal`
+                  : '开启后计入今日总消耗（可记多项）'}
               </div>
             </div>
           </div>
@@ -591,13 +619,22 @@ export function DashboardTab({
             aria-checked={exercise.exercised}
             aria-label="今天是否运动"
             className={`switch ${exercise.exercised ? 'on' : ''}`}
-            onClick={() =>
-              onUpdateExercise({
-                ...exercise,
-                exercised: !exercise.exercised,
-                durationMinutes: exercise.durationMinutes > 0 ? exercise.durationMinutes : 45
-              })
-            }
+            onClick={() => {
+              if (exercise.exercised) {
+                onUpdateExercise({ ...exercise, exercised: false });
+              } else if (Array.isArray(exercise.items) && exercise.items.length > 0) {
+                commitExerciseEntries(exercise.items);
+              } else {
+                commitExerciseEntries([
+                  {
+                    id: `ex-${Date.now()}-0`,
+                    exerciseType: exercise.exerciseType || 'strength',
+                    durationMinutes: exercise.durationMinutes > 0 ? exercise.durationMinutes : 45,
+                    customCalories: exercise.customCalories
+                  }
+                ]);
+              }
+            }}
           >
             <span className="switch-knob" />
           </button>
@@ -605,88 +642,155 @@ export function DashboardTab({
 
         {exercise.exercised && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 14 }}>
-            <div className="chip-scroll">
-              {EXERCISE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`chip ${exercise.exerciseType === opt.value ? 'active' : ''}`}
-                  onClick={() => onUpdateExercise({ ...exercise, exerciseType: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className="field-label" style={{ flexShrink: 0 }}>
-                时长
-              </span>
-              <NumericInput
-                min={1}
-                max={600}
-                emptyFallback={30}
-                ariaLabel="运动时长"
-                style={{ width: 84, textAlign: 'center', fontWeight: 700, padding: '8px 6px' }}
-                value={exercise.durationMinutes}
-                onValueChange={(v) =>
-                  onUpdateExercise({
-                    ...exercise,
-                    durationMinutes: Math.round(v ?? 0)
-                  })
-                }
-              />
-              <span className="muted-text" style={{ flexShrink: 0 }}>
-                分钟
-              </span>
-              <div className="chip-scroll" style={{ flex: 1 }}>
-                {[30, 45, 60, 90].map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    className={`chip ${exercise.durationMinutes === mins ? 'active' : ''}`}
-                    onClick={() => onUpdateExercise({ ...exercise, durationMinutes: mins })}
-                  >
-                    {mins}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {exerciseEntries.map((entry, idx) => {
+              const entryAutoBurn = calculateEntryAutoBurn(weightKg, entry);
+              const entryEffectiveBurn = calculateEntryBurn(weightKg, entry);
+              const entryLabel =
+                EXERCISE_OPTIONS.find((o) => o.value === entry.exerciseType)?.label ?? '运动';
+              const updateThisEntry = (patch: Partial<ExerciseEntry>) => {
+                const next = exerciseEntries.map((item, i) =>
+                  i === idx ? { ...item, ...patch } : item
+                );
+                commitExerciseEntries(next);
+              };
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="row-between">
-                <span className="field-label">指定运动消耗热量（kcal，留空按体重与时长自动算）</span>
-                {exercise.customCalories !== undefined && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '4px 8px', fontSize: 12 }}
-                    onClick={() => onUpdateExercise({ ...exercise, customCalories: undefined })}
-                  >
-                    恢复自动 ({autoExerciseBurn} kcal)
-                  </button>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <NumericInput
-                  allowEmpty
-                  min={0}
-                  max={5000}
-                  ariaLabel="指定运动消耗热量"
-                  placeholder={`留空自动计算（约 ${autoExerciseBurn} kcal）`}
-                  style={{ fontWeight: 700 }}
-                  value={exercise.customCalories}
-                  onValueChange={(v) =>
-                    onUpdateExercise({
-                      ...exercise,
-                      customCalories: v === undefined ? undefined : Math.max(0, Math.round(v))
-                    })
+              return (
+                <div
+                  key={entry.id || idx}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    padding: exerciseEntries.length > 1 ? '10px 12px' : 0,
+                    borderRadius: exerciseEntries.length > 1 ? 12 : 0,
+                    border: exerciseEntries.length > 1 ? '1px solid var(--line)' : 'none',
+                    background: exerciseEntries.length > 1 ? '#fafbf9' : 'transparent'
+                  }}
+                >
+                  {exerciseEntries.length > 1 && (
+                    <div className="row-between">
+                      <span className="field-label" style={{ color: 'var(--ink)' }}>
+                        项目 {idx + 1}：{entryLabel}（{entryEffectiveBurn} kcal）
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 6px', fontSize: 12, color: 'var(--danger)' }}
+                        onClick={() =>
+                          commitExerciseEntries(exerciseEntries.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 size={13} />
+                        移除
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="chip-scroll">
+                    {EXERCISE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`chip ${entry.exerciseType === opt.value ? 'active' : ''}`}
+                        onClick={() => updateThisEntry({ exerciseType: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="field-label" style={{ flexShrink: 0 }}>
+                      时长
+                    </span>
+                    <NumericInput
+                      min={1}
+                      max={600}
+                      emptyFallback={30}
+                      ariaLabel={`运动项目${idx + 1}时长`}
+                      style={{ width: 84, textAlign: 'center', fontWeight: 700, padding: '8px 6px' }}
+                      value={entry.durationMinutes}
+                      onValueChange={(v) =>
+                        updateThisEntry({ durationMinutes: Math.round(v ?? 0) })
+                      }
+                    />
+                    <span className="muted-text" style={{ flexShrink: 0 }}>
+                      分钟
+                    </span>
+                    <div className="chip-scroll" style={{ flex: 1 }}>
+                      {[20, 30, 45, 60].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          className={`chip ${entry.durationMinutes === mins ? 'active' : ''}`}
+                          onClick={() => updateThisEntry({ durationMinutes: mins })}
+                        >
+                          {mins}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="row-between">
+                      <span className="field-label">
+                        指定该项消耗热量（kcal，留空按体重与时长自动算）
+                      </span>
+                      {entry.customCalories !== undefined && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '4px 8px', fontSize: 12 }}
+                          onClick={() => updateThisEntry({ customCalories: undefined })}
+                        >
+                          恢复自动 ({entryAutoBurn} kcal)
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <NumericInput
+                        allowEmpty
+                        min={0}
+                        max={5000}
+                        ariaLabel={`指定运动项目${idx + 1}消耗热量`}
+                        placeholder={`留空自动计算（约 ${entryAutoBurn} kcal）`}
+                        style={{ fontWeight: 700 }}
+                        value={entry.customCalories}
+                        onValueChange={(v) =>
+                          updateThisEntry({
+                            customCalories:
+                              v === undefined ? undefined : Math.max(0, Math.round(v))
+                          })
+                        }
+                      />
+                      <span className="muted-text" style={{ flexShrink: 0 }}>
+                        kcal
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              className="btn btn-outline btn-sm btn-block"
+              onClick={() => {
+                const lastType = exerciseEntries[exerciseEntries.length - 1]?.exerciseType;
+                const nextType = lastType === 'strength' ? 'jogging' : 'strength';
+                commitExerciseEntries([
+                  ...exerciseEntries,
+                  {
+                    id: `ex-${Date.now()}-${exerciseEntries.length}`,
+                    exerciseType: nextType,
+                    durationMinutes: 30
                   }
-                />
-                <span className="muted-text" style={{ flexShrink: 0 }}>
-                  kcal
-                </span>
-              </div>
-            </div>
+                ]);
+              }}
+            >
+              <Plus size={14} />
+              添加另一项运动
+            </button>
           </div>
         )}
       </section>

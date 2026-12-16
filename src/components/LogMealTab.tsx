@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Coffee,
   ImagePlus,
+  Layers,
   Loader2,
   MessageSquareText,
   Moon,
@@ -30,6 +31,7 @@ import type {
   FoodItem,
   FoodLogEntry,
   LogInputMode,
+  MealCombo,
   MealType,
   NutrientMode,
   NutrientValues
@@ -43,10 +45,12 @@ import {
 import {
   MEAL_OPTIONS,
   NUTRIENT_METADATA,
+  buildLogsFromMealCombo,
   convertPerServingToPer100g,
   formatNutrientValue,
   getVisibleNutrientKeys,
-  scaleNutrients
+  scaleNutrients,
+  sumNutrients
 } from '../utils/nutrition';
 import { FoodEditorCard } from './FoodEditorCard';
 import { NumericInput } from './NumericInput';
@@ -63,12 +67,15 @@ export interface LogAIActivityState {
 interface LogMealTabProps {
   selectedDate: string;
   allFoods: FoodItem[];
+  mealCombos: MealCombo[];
   categories: FoodCategory[];
   foodLastUsed: Record<string, number>;
   nutrientMode: NutrientMode;
   aiSettings: AISettings;
   onAddLogs: (entries: FoodLogEntry[]) => void;
   onSaveFoodItem: (item: FoodItem) => void;
+  onMarkComboUsed: (comboId: string) => void;
+  onGoToComboLibrary: () => void;
   onAIStatusChange?: (status: LogAIActivityState) => void;
   onGoToSettings: () => void;
   onGoToDashboard: () => void;
@@ -107,12 +114,15 @@ export function formatLastUsed(ts?: number): string {
 export function LogMealTab({
   selectedDate,
   allFoods,
+  mealCombos,
   categories,
   foodLastUsed,
   nutrientMode,
   aiSettings,
   onAddLogs,
   onSaveFoodItem,
+  onMarkComboUsed,
+  onGoToComboLibrary,
   onAIStatusChange,
   onGoToSettings,
   onGoToDashboard
@@ -177,7 +187,7 @@ export function LogMealTab({
 
   // 食物库选择状态（分两步：先选食物卡片 -> 再进入分量确认页添加到一餐）
   const filterCategories = useMemo<string[]>(
-    () => ['全部', '我的自定义', ...categories],
+    () => ['全部', '常用套餐', '我的自定义', ...categories],
     [categories]
   );
   const [searchText, setSearchText] = useState('');
@@ -190,6 +200,10 @@ export function LogMealTab({
   const [draftServingGrams, setDraftServingGrams] = useState<number>(100);
   const [editingPresetBox, setEditingPresetBox] = useState(false);
   const [creatingCustom, setCreatingCustom] = useState(false);
+  const [expandedComboId, setExpandedComboId] = useState<string>('');
+  const [comboOverrides, setComboOverrides] = useState<
+    Record<string, { checked: boolean; totalGrams: number }>
+  >({});
 
   const selectedFood = useMemo(
     () => (selectedFoodId ? allFoods.find((f) => f.id === selectedFoodId) ?? null : null),
@@ -216,6 +230,7 @@ export function LogMealTab({
       if (activeCategory === '我的自定义' && !food.isCustom) return false;
       if (
         activeCategory !== '全部' &&
+        activeCategory !== '常用套餐' &&
         activeCategory !== '我的自定义' &&
         food.category !== activeCategory
       ) {
@@ -225,6 +240,34 @@ export function LogMealTab({
       return true;
     });
   }, [allFoods, searchText, activeCategory]);
+
+  const filteredCombos = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return [...mealCombos]
+      .filter((c) => {
+        if (!q) return true;
+        return (
+          c.name.toLowerCase().includes(q) ||
+          c.items.some((i) => i.foodName.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt));
+  }, [mealCombos, searchText]);
+
+  const handleApplyMealCombo = (
+    combo: MealCombo,
+    overrides?: Record<string, { checked: boolean; totalGrams: number }>
+  ) => {
+    const entries = buildLogsFromMealCombo(combo, selectedDate, mealType, overrides);
+    if (entries.length === 0) return;
+    onAddLogs(entries);
+    onMarkComboUsed(combo.id);
+    const mealName = MEAL_OPTIONS.find((m) => m.value === mealType)?.label ?? '本餐';
+    setSavedToast(`已将套餐「${combo.name}」（共 ${entries.length} 项）记入${mealName}`);
+    setExpandedComboId('');
+    setComboOverrides({});
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const activeTotalGrams = useMemo(() => {
     if (!selectedFood) return 0;
@@ -1261,13 +1304,232 @@ export function LogMealTab({
                 className={`chip ${activeCategory === cat ? 'active' : ''}`}
                 onClick={() => setActiveCategory(cat)}
               >
-                {cat}
+                {cat === '常用套餐' && mealCombos.length > 0
+                  ? `常用套餐 (${mealCombos.length})`
+                  : cat}
               </button>
             ))}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {filteredFoods.length === 0 ? (
+            {activeCategory === '常用套餐' ? (
+              filteredCombos.length === 0 ? (
+                <div
+                  className="muted-text"
+                  style={{
+                    textAlign: 'center',
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 10
+                  }}
+                >
+                  <div>
+                    {mealCombos.length === 0
+                      ? '还没有创建常用套餐，可在「食物库 -> 常用套餐」中把常吃的搭配存成套餐。'
+                      : '没有找到匹配的套餐。'}
+                  </div>
+                  {mealCombos.length === 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={onGoToComboLibrary}
+                    >
+                      <Layers size={14} />
+                      去食物库新建套餐
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredCombos.map((combo) => {
+                  const isExpanded = expandedComboId === combo.id;
+                  const activeNut = sumNutrients(
+                    combo.items
+                      .filter((i) => (isExpanded ? (comboOverrides[i.id]?.checked ?? true) : true))
+                      .map((i) => {
+                        const g = isExpanded
+                          ? (comboOverrides[i.id]?.totalGrams ?? i.totalGrams)
+                          : i.totalGrams;
+                        return scaleNutrients(i.per100g, g);
+                      })
+                  );
+                  const checkedCount = isExpanded
+                    ? combo.items.filter(
+                        (i) =>
+                          (comboOverrides[i.id]?.checked ?? true) &&
+                          (comboOverrides[i.id]?.totalGrams ?? i.totalGrams) > 0
+                      ).length
+                    : combo.items.length;
+                  const usedStr = formatLastUsed(combo.lastUsedAt);
+                  const itemsPreview = combo.items
+                    .map((i) =>
+                      i.inputMode === 'servings'
+                        ? `${i.foodName}×${i.quantity}${i.servingLabel}`
+                        : `${i.foodName} ${i.totalGrams}g`
+                    )
+                    .join(' + ');
+
+                  return (
+                    <div
+                      key={combo.id}
+                      className="food-card"
+                      style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                    >
+                      <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 700, fontSize: 14 }}>
+                            {combo.name}{' '}
+                            <span className="tag tag-custom">{combo.items.length} 项</span>
+                            {usedStr && (
+                              <span className="tag" style={{ marginLeft: 4 }}>
+                                用过 {usedStr}
+                              </span>
+                            )}
+                          </div>
+                          <div className="muted-text" style={{ marginTop: 2 }}>
+                            {itemsPreview}
+                          </div>
+                          <div className="muted-text" style={{ marginTop: 2 }}>
+                            合计 <strong>{Math.round(activeNut.calories)} kcal</strong> · 蛋{' '}
+                            {activeNut.protein}g / 碳 {activeNut.carbs}g / 脂 {activeNut.fat}g
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{ padding: '4px 9px', minHeight: 30, fontSize: 12 }}
+                            onClick={() => {
+                              if (isExpanded) {
+                                setExpandedComboId('');
+                                setComboOverrides({});
+                              } else {
+                                const initOv: Record<
+                                  string,
+                                  { checked: boolean; totalGrams: number }
+                                > = {};
+                                combo.items.forEach((i) => {
+                                  initOv[i.id] = { checked: true, totalGrams: i.totalGrams };
+                                });
+                                setComboOverrides(initOv);
+                                setExpandedComboId(combo.id);
+                              }
+                            }}
+                          >
+                            {isExpanded ? '收起' : '微调克数'}
+                          </button>
+                          {!isExpanded && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '4px 10px', minHeight: 30, fontSize: 12 }}
+                              onClick={() => handleApplyMealCombo(combo)}
+                            >
+                              <Check size={13} />
+                              一键记入
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div
+                          style={{
+                            background: '#fafbf9',
+                            border: '1px solid var(--line)',
+                            borderRadius: 10,
+                            padding: '9px 10px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8
+                          }}
+                        >
+                          <div className="muted-text">
+                            可临时勾选或调整本次食用克数（不修改原套餐模板）：
+                          </div>
+                          {combo.items.map((item) => {
+                            const ov = comboOverrides[item.id] ?? {
+                              checked: true,
+                              totalGrams: item.totalGrams
+                            };
+                            const itemNut = scaleNutrients(item.per100g, ov.totalGrams);
+                            return (
+                              <div
+                                key={item.id}
+                                className="row-between"
+                                style={{ gap: 8, flexWrap: 'wrap' }}
+                              >
+                                <label
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    fontWeight: 600,
+                                    fontSize: 13,
+                                    flex: 1,
+                                    minWidth: 120
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={ov.checked}
+                                    onChange={(e) =>
+                                      setComboOverrides((prev) => ({
+                                        ...prev,
+                                        [item.id]: { ...ov, checked: e.target.checked }
+                                      }))
+                                    }
+                                  />
+                                  <span>{item.foodName}</span>
+                                  <span className="muted-text" style={{ fontWeight: 400 }}>
+                                    ({Math.round(itemNut.calories)}kcal)
+                                  </span>
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                  <NumericInput
+                                    min={1}
+                                    emptyFallback={item.totalGrams}
+                                    ariaLabel={`${item.foodName}本次克数`}
+                                    style={{
+                                      width: 78,
+                                      textAlign: 'center',
+                                      fontWeight: 700,
+                                      padding: '5px 6px'
+                                    }}
+                                    value={ov.totalGrams}
+                                    onValueChange={(v) =>
+                                      setComboOverrides((prev) => ({
+                                        ...prev,
+                                        [item.id]: {
+                                          ...ov,
+                                          totalGrams: Math.max(0, v ?? 0)
+                                        }
+                                      }))
+                                    }
+                                  />
+                                  <span className="muted-text">g</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm btn-block"
+                            disabled={checkedCount === 0}
+                            onClick={() => handleApplyMealCombo(combo, comboOverrides)}
+                          >
+                            <Check size={14} />
+                            确认记入所选（{checkedCount} 项 · {Math.round(activeNut.calories)} kcal）
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )
+            ) : filteredFoods.length === 0 ? (
               <div className="muted-text" style={{ textAlign: 'center', padding: 14 }}>
                 没有找到匹配的食物，可点击右上角「新增自定义食物」直接创建。
               </div>

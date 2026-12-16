@@ -14,8 +14,10 @@ import {
 import { buildLocalFallbackMarkdown } from '../src/services/aiSummary.ts';
 import { normalizeFoodCategory, parseAndNormalizeFoodResult } from '../src/services/aiVision.ts';
 import {
+  buildLogsFromMealCombo,
   calculateAutoExerciseBurn,
   calculateDailyTargets,
+  calculateEntryAutoBurn,
   calculateExerciseBurn,
   convertPerServingToPer100g,
   createEmptyNutrients,
@@ -23,6 +25,7 @@ import {
   scaleNutrients,
   sortFoodsByLastUsed,
   sumNutrients,
+  summarizeDailyExercise,
   updateFoodLogEntryPortion
 } from '../src/utils/nutrition.ts';
 import {
@@ -664,5 +667,85 @@ const scaledServing = updateFoodLogEntryPortion(sampleEntry, 'servings', 1.5);
 assert.equal(scaledServing.totalGrams, 450);
 assert.equal(scaledServing.quantity, 1.5);
 assert.equal(scaledServing.nutrients.calories, 780);
+
+// 22. 验证同一天多项运动消耗累加、名称汇总与常用套餐一键/微调记餐
+const multiEx = {
+  exercised: true,
+  exerciseType: 'strength' as const,
+  durationMinutes: 70,
+  items: [
+    { id: 'ex-1', exerciseType: 'strength' as const, durationMinutes: 40 },
+    { id: 'ex-2', exerciseType: 'jogging' as const, durationMinutes: 30, customCalories: 260 }
+  ]
+};
+const expectedStrengthBurn = calculateEntryAutoBurn(70, multiEx.items[0]);
+const multiSummary = summarizeDailyExercise(70, multiEx);
+assert.equal(multiSummary.exercised, true);
+assert.equal(multiSummary.totalMinutes, 70);
+assert.equal(multiSummary.totalBurn, expectedStrengthBurn + 260);
+assert.equal(multiSummary.summaryLabel, '力量训练 / 举铁 + 慢跑 / 有氧跑');
+assert.equal(calculateExerciseBurn(70, multiEx), expectedStrengthBurn + 260);
+
+const multiSeries = buildDailySeries(
+  '2026-12-16',
+  1,
+  [],
+  { '2026-12-16': multiEx },
+  baseProfile
+);
+assert.equal(multiSeries[0].exerciseMinutes, 70);
+assert.equal(multiSeries[0].exerciseBurn, expectedStrengthBurn + 260);
+assert.equal(multiSeries[0].exerciseLabel, '力量训练 / 举铁 + 慢跑 / 有氧跑');
+
+const breakfastCombo = {
+  id: 'combo-bf-1',
+  name: '高蛋白减脂早餐',
+  createdAt: 1000,
+  items: [
+    {
+      id: 'ci-toast',
+      foodItemId: toast.id,
+      foodName: toast.name,
+      inputMode: 'servings' as const,
+      quantity: 2,
+      gramsPerServing: 40,
+      servingLabel: '片',
+      totalGrams: 80,
+      per100g: toast.per100g
+    },
+    {
+      id: 'ci-milk',
+      foodItemId: 'custom-milk',
+      foodName: '低脂牛奶',
+      inputMode: 'grams' as const,
+      quantity: 250,
+      gramsPerServing: 250,
+      servingLabel: '盒',
+      totalGrams: 250,
+      per100g: createEmptyNutrients({ calories: 46, protein: 3.4, carbs: 5, fat: 1.3 })
+    }
+  ]
+};
+
+const defaultComboLogs = buildLogsFromMealCombo(breakfastCombo, '2026-12-16', 'breakfast', undefined, 5000);
+assert.equal(defaultComboLogs.length, 2);
+assert.equal(defaultComboLogs[0].totalGrams, 80);
+assert.equal(defaultComboLogs[0].inputMode, 'servings');
+assert.equal(defaultComboLogs[1].nutrients.calories, 115);
+
+const tweakedComboLogs = buildLogsFromMealCombo(
+  breakfastCombo,
+  '2026-12-16',
+  'breakfast',
+  {
+    'ci-toast': { checked: true, totalGrams: 40 },
+    'ci-milk': { checked: false, totalGrams: 250 }
+  },
+  6000
+);
+assert.equal(tweakedComboLogs.length, 1);
+assert.equal(tweakedComboLogs[0].totalGrams, 40);
+assert.equal(tweakedComboLogs[0].inputMode, 'grams');
+assert.equal(tweakedComboLogs[0].nutrients.calories, 115);
 
 console.log('All nutrition algorithm tests passed!');
